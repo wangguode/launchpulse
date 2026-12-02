@@ -3704,9 +3704,9 @@ export default {
       // ignore
     }
 
-    // 4. 每日三系统统一全自动 CEO 经营日报（含当日自动捕获的 Show HN 新站创始人线索池）
+    // 4. 每日四系统（A1+A2+B+D）统一全自动 CEO 经营日报（含当日自动捕获的 Show HN 新站与 Plan D $10k+ CPL 线索）
     try {
-      const [lp24h, sf24h, hc24h, clicks24h, sfEvents24h, hcEvents24h] = await Promise.all([
+      const [lp24h, sf24h, hc24h, clicks24h, sfEvents24h, hcEvents24h, dLeads24h, dEvents24h] = await Promise.all([
         env.DB.prepare(
           `SELECT COUNT(*) as cnt, COALESCE(SUM(amount_usd), 0) as rev FROM customers_orders WHERE status = 'active' AND created_at >= datetime('now', '-24 hours')`
         )
@@ -3737,10 +3737,21 @@ export default {
         )
           .first<{ cnt: number }>()
           .catch(() => ({ cnt: 0 })),
+        env.DB.prepare(
+          `SELECT COUNT(*) as cnt, COALESCE(SUM(qualified_10k), 0) as qual FROM d_cpl_leads WHERE created_at >= datetime('now', '-24 hours')`
+        )
+          .first<{ cnt: number; qual: number }>()
+          .catch(() => ({ cnt: 0, qual: 0 })),
+        env.DB.prepare(
+          `SELECT COUNT(*) as cnt FROM d_funnel_events WHERE created_at >= datetime('now', '-24 hours')`
+        )
+          .first<{ cnt: number }>()
+          .catch(() => ({ cnt: 0 })),
       ]);
 
       const total24hOrders = Number(lp24h?.cnt || 0) + Number(sf24h?.cnt || 0) + Number(hc24h?.cnt || 0);
       const total24hRev = Number(lp24h?.rev || 0) + Number(sf24h?.rev || 0) + Number(hc24h?.rev || 0);
+      const dQual24h = Number(dLeads24h?.qual || 0);
       const hnLeadLines = hnHarvest.items.map(
         (it) => `   • ${it.domain} (Score ${it.score}/100 | Email: ${it.email || "none"}) -> ${it.auditUrl}`
       );
@@ -3748,14 +3759,15 @@ export default {
       await sendResendEmail(env, {
         to: "hello@statementflow.win",
         fromLabel: "Overseas Growth OS",
-        subject: `📊 Daily Auto-Digest: $${total24hRev} (24h) · ${total24hOrders} Orders · ${Number(clicks24h?.cnt || 0)} Clicks · +${autoOutreachSent} Auto-Emailed`,
+        subject: `📊 Daily Auto-Digest: $${total24hRev} (24h) · ${total24hOrders} Orders · ${dQual24h} CPL Leads · ${Number(clicks24h?.cnt || 0)} Clicks`,
         text: [
           `Automated 24-Hour Operating Digest (${new Date().toISOString().slice(0, 10)}):`,
           ``,
-          `1. Revenue & Paid Orders (Last 24h): $${total24hRev} USD (${total24hOrders} orders)`,
-          `   • StatementFlow AI: ${Number(sf24h?.cnt || 0)} orders ($${Number(sf24h?.rev || 0)}) | ${Number(sfEvents24h?.cnt || 0)} funnel events`,
-          `   • HardCall B2B:     ${Number(hc24h?.cnt || 0)} orders ($${Number(hc24h?.rev || 0)}) | ${Number(hcEvents24h?.cnt || 0)} funnel events`,
-          `   • LaunchPulse:      ${Number(lp24h?.cnt || 0)} orders ($${Number(lp24h?.rev || 0)}) | ${Number(clicks24h?.cnt || 0)} tracked clicks`,
+          `1. Revenue, Orders & CPL Leads (Last 24h): $${total24hRev} USD (${total24hOrders} SaaS orders | ${dQual24h} $10k+ CPL leads)`,
+          `   • Plan A1 (StatementFlow): ${Number(sf24h?.cnt || 0)} orders ($${Number(sf24h?.rev || 0)}) | ${Number(sfEvents24h?.cnt || 0)} funnel events`,
+          `   • Plan A2 (HardCall B2B):  ${Number(hc24h?.cnt || 0)} orders ($${Number(hc24h?.rev || 0)}) | ${Number(hcEvents24h?.cnt || 0)} funnel events`,
+          `   • Plan B  (LaunchPulse):   ${Number(lp24h?.cnt || 0)} orders ($${Number(lp24h?.rev || 0)}) | ${Number(clicks24h?.cnt || 0)} tracked clicks`,
+          `   • Plan D  (Tax/Debt CPL):  ${Number(dLeads24h?.cnt || 0)} leads (${dQual24h} qualified >=$10k) | ${Number(dEvents24h?.cnt || 0)} state/calc views`,
           ``,
           `2. Backlink Health Patrol:`,
           `   • Checked: ${backlinkSummary.checked} | Live HTTP 200: ${backlinkSummary.verifiedLive} | Dofollow: ${backlinkSummary.dofollowCount}`,
