@@ -3217,6 +3217,180 @@ export default {
       if (!checkRateLimit(request, 15)) return jsonResponse({ error: "Too many checkout attempts." }, 429);
       return handleCheckout(request, env);
     }
+    if (url.pathname === "/api/d/checkout" && request.method === "POST") {
+      if (!checkRateLimit(request, 20)) return jsonResponse({ ok: false, error: "Too many checkout attempts." }, 429);
+      const creemApiKey = env.CREEM_API_KEY?.trim();
+      if (!creemApiKey || !env.DB) {
+        return jsonResponse({ ok: false, error: "Creem checkout unavailable." }, 503);
+      }
+      try {
+        const body = (await request.json().catch(() => ({}))) as { email?: string; stateCode?: string };
+        const email = String(body.email || "").trim().toLowerCase().slice(0, 120);
+        const stateCode = String(body.stateCode || "CA").trim().toUpperCase().slice(0, 2);
+        await ensureEmailOutboxTable(env);
+
+        let skuRow = await env.DB.prepare(
+          `SELECT product_id FROM creem_sku_overrides WHERE app_key = 'd' AND plan_key = 'diy_kit' LIMIT 1`
+        )
+          .first<{ product_id: string }>()
+          .catch(() => null);
+
+        if (!skuRow?.product_id) {
+          const prodRes = await fetch("https://api.creem.io/v1/products", {
+            method: "POST",
+            headers: {
+              "x-api-key": creemApiKey,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              name: "ClearSlate Relief — IRS §6651 Penalty Abatement & Fresh Start DIY Kit",
+              description:
+                "Instant access to pre-filled IRS Form 843 Penalty Abatement templates, First-Time Abate phone & letter scripts, Form 9465/433-A checklist, and 50-state SOL guide.",
+              price: 1900,
+              currency: "USD",
+              billing_type: "onetime",
+            }),
+          });
+          const prodJson = (await prodRes.json().catch(() => ({}))) as { id?: string };
+          if (prodRes.ok && prodJson.id) {
+            await env.DB.prepare(
+              `INSERT INTO creem_sku_overrides (app_key, plan_key, product_id, price_usd, updated_at)
+               VALUES ('d', 'diy_kit', ?1, 19, datetime('now'))
+               ON CONFLICT(app_key, plan_key) DO UPDATE SET product_id = ?1, price_usd = 19, updated_at = datetime('now')`
+            )
+              .bind(prodJson.id)
+              .run();
+            skuRow = { product_id: prodJson.id };
+          }
+        }
+
+        if (!skuRow?.product_id) {
+          return jsonResponse({ ok: false, error: "Unable to initialize $19 Creem product." }, 502);
+        }
+
+        const creemPayload: Record<string, unknown> = {
+          product_id: skuRow.product_id,
+          success_url: "https://relief.statementflow.win/diy-kit",
+          request_id: `d_diy_${Date.now()}`,
+          metadata: {
+            app: "clearslate",
+            plan: "d_diy_kit",
+            stateCode,
+            email,
+          },
+        };
+        if (email && email.includes("@")) {
+          creemPayload.customer = { email };
+        }
+
+        const creemRes = await fetch("https://api.creem.io/v1/checkouts", {
+          method: "POST",
+          headers: {
+            "x-api-key": creemApiKey,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(creemPayload),
+        });
+        const creemJson = (await creemRes.json().catch(() => ({}))) as { checkout_url?: string };
+        if (creemRes.ok && creemJson.checkout_url) {
+          return jsonResponse({
+            ok: true,
+            mode: "live_redirect",
+            checkoutUrl: creemJson.checkout_url,
+            productId: skuRow.product_id,
+            amountUsd: 19,
+          });
+        }
+        return jsonResponse({
+          ok: true,
+          mode: "hosted_product_redirect",
+          checkoutUrl: `https://www.creem.io/product/${skuRow.product_id}`,
+          productId: skuRow.product_id,
+          amountUsd: 19,
+        });
+      } catch {
+        return jsonResponse({ ok: false, error: "Checkout creation error." }, 500);
+      }
+    }
+    if (url.pathname === "/api/d/verify-checkout" && request.method === "POST") {
+      if (!checkRateLimit(request, 20)) return jsonResponse({ ok: false, unlocked: false }, 429);
+      const creemApiKey = env.CREEM_API_KEY?.trim();
+      if (!creemApiKey || !env.DB) return jsonResponse({ ok: false, unlocked: false }, 503);
+      try {
+        const body = (await request.json().catch(() => ({}))) as { checkoutId?: string };
+        const checkoutId = String(body.checkoutId || "").trim();
+        if (!checkoutId || checkoutId.length < 4 || checkoutId.length > 96) {
+          return jsonResponse({ ok: false, unlocked: false, error: "Invalid checkoutId" }, 400);
+        }
+        type CreemDShape = {
+          id?: string;
+          status?: string;
+          customer?: { email?: string };
+          order?: { id?: string; amount?: number };
+          metadata?: { plan?: string; stateCode?: string };
+        };
+        const fetchSession = async (): Promise<CreemDShape | null> => {
+          const r = await fetch(
+            `https://api.creem.io/v1/checkouts?checkout_id=${encodeURIComponent(checkoutId)}`,
+            { headers: { "x-api-key": creemApiKey } }
+          );
+          if (!r.ok) return null;
+          return (await r.json()) as CreemDShape;
+        };
+        let sessionData = await fetchSession();
+        if (sessionData && sessionData.status !== "completed") {
+          await new Promise((res) => setTimeout(res, 1200));
+          const retried = await fetchSession();
+          if (retried) sessionData = retried;
+        }
+        if (!sessionData || sessionData.status !== "completed") {
+          return jsonResponse({ ok: false, unlocked: false, status: sessionData?.status || "pending" }, 402);
+        }
+        const orderId = sessionData.order?.id || sessionData.id || checkoutId;
+        const email = (sessionData.customer?.email || "").trim().toLowerCase();
+        const stateCode = (sessionData.metadata?.stateCode || "CA").slice(0, 2);
+        const amountUsd = Math.round((sessionData.order?.amount || 1900) / 100);
+
+        await env.DB.prepare(
+          `CREATE TABLE IF NOT EXISTS d_orders (
+             order_id TEXT PRIMARY KEY,
+             checkout_id TEXT NOT NULL,
+             customer_email TEXT NOT NULL DEFAULT '',
+             state_code TEXT NOT NULL DEFAULT 'CA',
+             amount_usd INTEGER NOT NULL DEFAULT 19,
+             status TEXT NOT NULL DEFAULT 'paid',
+             created_at TEXT NOT NULL DEFAULT (datetime('now'))
+           )`
+        ).run();
+
+        const existing = await env.DB.prepare(`SELECT order_id FROM d_orders WHERE order_id = ?1 LIMIT 1`)
+          .bind(orderId)
+          .first<{ order_id: string }>();
+
+        if (!existing) {
+          await env.DB.prepare(
+            `INSERT INTO d_orders (order_id, checkout_id, customer_email, state_code, amount_usd, status)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'paid')`
+          )
+            .bind(orderId, checkoutId, email, stateCode, amountUsd)
+            .run();
+
+          await env.DB.prepare(
+            `INSERT INTO email_outbox (from_label, to_email, subject, body_text, status)
+             VALUES ('Plan D Creem Engine', 'hello@statementflow.win', ?1, ?2, 'pending')`
+          )
+            .bind(
+              `💰 [Plan D Paid $${amountUsd}] ClearSlate DIY Kit (${stateCode})`,
+              `Plan D Creem Live order confirmed!\nOrder ID: ${orderId}\nCheckout ID: ${checkoutId}\nCustomer Email: ${email || "(none)"}\nState: ${stateCode}\nAmount: $${amountUsd}`
+            )
+            .run()
+            .catch(() => {});
+        }
+        return jsonResponse({ ok: true, unlocked: true, orderId, email, stateCode, amountUsd });
+      } catch {
+        return jsonResponse({ ok: false, unlocked: false }, 500);
+      }
+    }
     if (url.pathname === "/api/checkout/claim" && request.method === "POST") {
       if (!checkRateLimit(request, 15)) return jsonResponse({ error: "Too many verification attempts." }, 429);
       return handleCheckoutClaim(request, env);
