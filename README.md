@@ -1,13 +1,17 @@
-# LaunchPulse — Global Directory Distribution, Buyer Radar & Verifiable Revenue Attribution
+# LaunchPulse · From a tagged URL to a channel report
 
-**Live Platform**: [https://pulse.statementflow.win](https://pulse.statementflow.win) · **Interactive Sandbox**: [https://pulse.statementflow.win/dashboard?sample=1](https://pulse.statementflow.win/dashboard?sample=1)
+[Build a channel link](https://pulse.statementflow.win/tools/channel-links) · [Explore a 30-day sample](https://pulse.statementflow.win/report?id=demo-acmeflow) · [Dashboard](https://pulse.statementflow.win/dashboard?sample=1)
 
-LaunchPulse helps SaaS founders and indie hackers turn post-launch distribution into measurable, dollar-reconciled growth without spammy link blasts:
+Enter a landing page, choose a channel and copy the tagged URL. A direct link adds UTM parameters; it does not pass through a LaunchPulse redirect. The sample report is a separate, simulated campaign, not a measurement of the link you just made.
 
-1. **100+ Curated High-DR Directory Pacing**: Staggered 3-wave cadence (Wave 1 Flagship DR 80+ → Wave 2 Vertical SaaS → Wave 3 Niche & Community) with automated HTTP 200 & `dofollow` backlink verification.
-2. **24/7 Multi-Source Buyer Intent Radar**: Monitors Reddit, Hacker News, GitHub, and DEV.to for high-intent alternative & buying threads, paired with a Zero-Link Safe Reply Studio powered by Cloudflare Workers AI.
-3. **Edge Shortlinks & Verifiable Revenue Attribution**: Sub-10ms `/r/<code>` edge redirects + a 1-line attribution pixel (`window.lpConvert`) reconciling clicks, signups, and paid orders into shareable public growth reports (`/report`).
-4. **Free Pre-Launch Growth Tools**:
+[![AcmeFlow sample: trend and share by channel, illustrative figures only](./assets/launchpulse-report.png)](https://pulse.statementflow.win/report?id=demo-acmeflow)
+
+Switch between clicks, conversions and revenue. Use **Show daily table** to inspect the 30 values behind each chart, or **Export PDF** for a printable report. Figures are examples, not customer results.
+
+[生成渠道链接](https://pulse.statementflow.win/tools/channel-links) · [查看模拟报表](https://pulse.statementflow.win/report?id=demo-acmeflow)（可切换中文）。带 UTM 的直链不会产生平台短链点击记录，报表使用独立的模拟数据。
+
+## More tools
+
    - [12-Point AEO & AI Crawler Checker](https://pulse.statementflow.win/tools/aeo-checker)
    - [`/llms.txt` Manifest Studio](https://pulse.statementflow.win/tools/llms-txt-generator)
    - [100+ SaaS Directory Finder](https://pulse.statementflow.win/tools/directory-finder)
