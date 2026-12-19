@@ -286,7 +286,7 @@ export function formatChannelLabel(channel: string, isZh: boolean): string {
   if (key === "community") return isZh ? "社区回复" : "Community Replies";
   if (key === "seo") return isZh ? "竞品对比页" : "Comparison & AEO";
   if (key === "social") return isZh ? "社媒简介" : "Social Bio";
-  return isZh ? "自定义渠道" : channel;
+  return isZh ? "自定义渠道" : key === "custom" ? "Custom" : channel;
 }
 
 export function formatIntentBadge(
@@ -727,7 +727,7 @@ export function deriveConsoleLedger(payload: OverviewPayload, isSample: boolean)
     subByDir.set(d.directory_id, d);
   }
 
-  const defaultDirLinkCode = payload.links.find((l) => l.channel === "directory")?.code || payload.links[0]?.code || "acme-dir";
+  const defaultDirLinkCode = payload.links.find((l) => l.channel === "directory")?.code || "";
 
   const directories: ReconciledDirectoryRow[] = DISTRIBUTION_DIRECTORIES.map((dir, index) => {
     const sub = subByDir.get(dir.id);

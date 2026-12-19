@@ -1,9 +1,12 @@
 "use client";
 
 import { useState } from "react";
+import ChannelLinkCopy from "@/components/ChannelLinkCopy";
+import { channelUrl, parseLandingPage } from "@/lib/channel-links";
 import { toast } from "sonner";
 import {
   IconBroadcast,
+  IconChartBar,
   IconCheck,
   IconCode,
   IconCopy,
@@ -37,7 +40,6 @@ import {
   formatDateTimeLabel,
   getSiteOrigin,
   type OverviewPayload,
-  type ReconciledLedger,
   type TrackingLinkRecord,
 } from "@/lib/console-ledger";
 
@@ -46,7 +48,6 @@ interface AttributionAnalyticsViewProps {
   targetUrl: string;
   links: TrackingLinkRecord[];
   stats: OverviewPayload["stats"];
-  ledger: ReconciledLedger;
   isZh: boolean;
   isSample: boolean;
   onRefresh: () => Promise<void> | void;
@@ -74,7 +75,6 @@ export default function AttributionAnalyticsView({
   targetUrl,
   links,
   stats,
-  ledger,
   isZh,
   isSample,
   onRefresh,
@@ -82,6 +82,9 @@ export default function AttributionAnalyticsView({
   const [newChannel, setNewChannel] = useState("directory");
   const [newLabel, setNewLabel] = useState("");
   const [newDestUrl, setNewDestUrl] = useState(targetUrl || "");
+  const [createdCode, setCreatedCode] = useState("");
+  const destination = parseLandingPage(newDestUrl.trim() || targetUrl);
+  const validDestination = destination && destination.origin === parseLandingPage(targetUrl)?.origin;
   const [creatingLink, setCreatingLink] = useState(false);
   const [deletingCode, setDeletingCode] = useState<string | null>(null);
   const [testingPixel, setTestingPixel] = useState(false);
@@ -111,8 +114,8 @@ export default function AttributionAnalyticsView({
       toast.error(isZh ? "请填写渠道备注名称" : "Enter a link label");
       return;
     }
-    if (!dest.startsWith("https://")) {
-      toast.error(isZh ? "目标网址必须以 https:// 开头" : "Destination URL must start with https://");
+    if (!validDestination) {
+      toast.error(isZh ? "请使用本项目同源的 HTTPS 落地页" : "Use an HTTPS page on this project’s origin");
       return;
     }
     if (isSample) {
@@ -133,10 +136,11 @@ export default function AttributionAnalyticsView({
         }),
       });
       const json = (await res.json().catch(() => ({}))) as { ok?: boolean; code?: string; error?: string };
-      if (!res.ok) {
+      if (!res.ok || !json.ok || !json.code) {
         toast.error(json.error || (isZh ? "创建短链失败，请检查目标网址" : "Failed to create shortlink"));
         return;
       }
+      setCreatedCode(json.code);
       setNewLabel("");
       toast.success(isZh ? `归因短链 /r/${json.code} 已生成` : `Created /r/${json.code}`);
       await onRefresh();
@@ -163,6 +167,7 @@ export default function AttributionAnalyticsView({
         toast.error(isZh ? "删除短链失败" : "Failed to delete link");
         return;
       }
+      if (createdCode === code) setCreatedCode("");
       toast.success(isZh ? `已删除短链 /r/${code}` : `Deleted /r/${code}`);
       await onRefresh();
     } finally {
@@ -177,7 +182,7 @@ export default function AttributionAnalyticsView({
       return;
     }
     if (isSample) {
-      toast.success(isZh ? "体验校验通过：归因回传链路工作正常" : "Sample pixel verification passed");
+      toast.info(isZh ? "体验模式不发送测试事件" : "No events are sent in sample mode");
       return;
     }
     setTestingPixel(true);
@@ -185,33 +190,42 @@ export default function AttributionAnalyticsView({
       const res = await fetch("/api/pixel", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code: targetCode, event: "signup", valueUsd: 0 }),
+        body: JSON.stringify({ code: targetCode, event: "signup", valueUsd: 0, test: true }),
       });
-      if (res.ok) {
-        toast.success(isZh ? `像素回传测试成功：/r/${targetCode} 已收到测试事件` : `Verified pixel on /r/${targetCode}`);
-        await onRefresh();
-      } else {
-        toast.error(isZh ? "回传校验失败，请稍后重试" : "Pixel test failed");
-      }
+      if (!res.ok || (await res.json()).test !== true) throw new Error("Ping not confirmed");
+      toast.success(isZh ? "短链与回传接口可用，未计入转化。请另行确认目标站安装。" : "Endpoint and code valid. No conversion recorded. Verify installation on your site separately.");
+    } catch {
+      toast.error(isZh ? "回传校验失败，请稍后重试" : "Pixel test failed");
     } finally {
       setTestingPixel(false);
     }
   };
 
+  const project = !isSample && parseLandingPage(targetUrl);
+  const builder = project ? `/tools/channel-links#site=${encodeURIComponent(project.origin)}` : "/tools/channel-links";
+  const priorPeriod = stats.dailySeries.slice(-28, -14);
   const countryTotal = Math.max(1, (stats.countryBreakdown || []).reduce((s, c) => s + c.clicks, 0));
   const deviceTotal = Math.max(1, (stats.deviceBreakdown || []).reduce((s, d) => s + d.clicks, 0));
 
   return (
     <div className="flex flex-1 flex-col gap-5 p-4 md:p-6 min-w-0 tabular-nums">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">
-          {isZh ? "归因短链与流量分析" : "Attribution Links & Analytics"}
-        </h1>
-        <p className="text-sm text-muted-foreground mt-0.5">
-          {isZh
-            ? "管理各渠道独立短链、接入 1 行美元归因像素，并实时洞察访客国家、设备与来源明细"
-            : "Manage per-channel edge shortlinks, install the 1-line pixel, and inspect country, device & live click telemetry"}
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">
+            {isZh ? "归因短链与流量分析" : "Attribution Links & Analytics"}
+          </h1>
+          <p className="text-sm text-muted-foreground mt-0.5">
+            {isZh
+              ? "按渠道创建短链、查看跳转记录。预览报表不会创建公开链接。"
+              : "Create shortlinks and inspect redirects. Previewing a report doesn’t publish it."}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" render={<a href={builder} />}><IconLink />{isZh ? "创建直链" : "Build direct link"}</Button>
+          <Button variant="outline" render={<a href={isSample ? "/report?id=demo-acmeflow" : `/report?preview=${campaignId}`} />}>
+            <IconChartBar />{isSample ? (isZh ? "示例报表" : "Sample report") : (isZh ? "私密预览报表" : "Preview report")}
+          </Button>
+        </div>
       </div>
 
       {/* 顶部 4 项实时归因核心指标 */}
@@ -221,7 +235,7 @@ export default function AttributionAnalyticsView({
             <CardDescription>{isZh ? "累计归因点击" : "Total Clicks"}</CardDescription>
             <CardTitle className="text-2xl font-semibold flex items-center gap-2">
               {stats.totalClicks.toLocaleString()}
-              {stats.clicksDeltaPct !== 0 && (
+              {stats.clicksDeltaPct !== 0 && priorPeriod.some(day => day.clicks > 0) && (
                 <Badge variant={stats.clicksDeltaPct > 0 ? "success" : "destructive"} className="text-[11px]">
                   <IconTrendingUp className="size-3" />
                   {stats.clicksDeltaPct > 0 ? "+" : ""}
@@ -236,7 +250,7 @@ export default function AttributionAnalyticsView({
             <CardDescription>{isZh ? "累计转化（注册+付费）" : "Total Conversions"}</CardDescription>
             <CardTitle className="text-2xl font-semibold flex items-center gap-2">
               {stats.totalConversions.toLocaleString()}
-              {stats.conversionsDeltaPct !== 0 && (
+              {stats.conversionsDeltaPct !== 0 && priorPeriod.some(day => day.conversions > 0) && (
                 <Badge variant={stats.conversionsDeltaPct > 0 ? "success" : "destructive"} className="text-[11px]">
                   {stats.conversionsDeltaPct > 0 ? "+" : ""}
                   {stats.conversionsDeltaPct}%
@@ -248,16 +262,16 @@ export default function AttributionAnalyticsView({
         <Card className="shadow-xs">
           <CardHeader className="pb-2">
             <CardDescription>{isZh ? "整体点击转化率 (CVR)" : "Conversion Rate (CVR)"}</CardDescription>
-            <CardTitle className="text-2xl font-semibold">{stats.conversionRate}%</CardTitle>
+            <CardTitle className="text-2xl font-semibold">{stats.totalClicks ? `${stats.conversionRate}%` : "—"}</CardTitle>
           </CardHeader>
         </Card>
         <Card className="shadow-xs">
           <CardHeader className="pb-2">
-            <CardDescription>{isZh ? "归因美元营收 / RPV" : "Revenue / RPV"}</CardDescription>
+            <CardDescription>{isZh ? "归因营收 / 每次点击" : "Revenue / click"}</CardDescription>
             <CardTitle className="text-2xl font-semibold">
-              ${ledger.revenue.totalUsd.toLocaleString()}
+              ${stats.attributedRevenueUsd.toLocaleString("en-US", { maximumFractionDigits: 2 })}
               <span className="ml-2 text-xs font-normal text-muted-foreground font-mono">
-                ${stats.rpv.toFixed(2)}/click
+                {stats.totalClicks ? `$${stats.rpv.toFixed(2)}/click` : "—"}
               </span>
             </CardTitle>
           </CardHeader>
@@ -274,18 +288,20 @@ export default function AttributionAnalyticsView({
             </CardTitle>
             <CardDescription>
               {isZh
-                ? "不同目录、社区回复或对比页使用独立短链，自动透传 UTM 并记录每次点击与美元转化"
-                : "Create dedicated shortlinks per channel to measure exact CVR and revenue per click"}
+                ? "短链跳转时附加渠道参数和 lp_ref；转化需由产品回传。"
+                : "Shortlinks add UTM tags and lp_ref on redirect. Conversions require your integration."}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <form onSubmit={handleCreateLink} className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 rounded-lg border bg-muted/30 p-3">
-              <div className="sm:col-span-3 space-y-1">
+            {isSample ? (
+              <a href="/tools/channel-links" className="text-sm underline">{isZh ? "体验数据仅供预览，创建真实渠道直链" : "Preview only. Build a real direct link"}</a>
+            ) : <form onSubmit={handleCreateLink} className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 rounded-lg border bg-muted/30 p-3">
+              <div className="sm:col-span-6 min-w-0 space-y-1">
                 <Label htmlFor="link-channel" className="text-[11px] text-muted-foreground">
                   {isZh ? "投放渠道" : "Channel"}
                 </Label>
                 <Select value={newChannel} onValueChange={(v) => v && setNewChannel(String(v))}>
-                  <SelectTrigger id="link-channel" className="h-8 bg-background text-xs">
+                  <SelectTrigger id="link-channel" className="w-full h-8 bg-background text-xs">
                     <SelectValue>{formatChannelLabel(newChannel, isZh)}</SelectValue>
                   </SelectTrigger>
                   <SelectContent>
@@ -297,19 +313,20 @@ export default function AttributionAnalyticsView({
                   </SelectContent>
                 </Select>
               </div>
-              <div className="sm:col-span-4 space-y-1">
+              <div className="sm:col-span-6 min-w-0 space-y-1">
                 <Label htmlFor="link-label" className="text-[11px] text-muted-foreground">
                   {isZh ? "渠道备注" : "Label"}
                 </Label>
                 <Input
                   id="link-label"
+                  required maxLength={80}
                   value={newLabel}
                   onChange={(e) => setNewLabel(e.target.value)}
                   placeholder={isZh ? "如 Show HN 首发" : "e.g. Show HN Launch"}
                   className="h-8 text-xs bg-background"
                 />
               </div>
-              <div className="sm:col-span-5 space-y-1">
+              <div className="sm:col-span-12 space-y-1">
                 <Label htmlFor="link-dest" className="text-[11px] text-muted-foreground">
                   {isZh ? "落地目标网址 (HTTPS)" : "Destination URL"}
                 </Label>
@@ -321,13 +338,18 @@ export default function AttributionAnalyticsView({
                     placeholder={targetUrl || "https://your-saas.com"}
                     className="h-8 font-mono text-xs bg-background flex-1"
                   />
-                  <Button type="submit" size="sm" className="h-8 shrink-0" disabled={creatingLink}>
+                  <Button type="submit" size="sm" className="h-8 shrink-0" disabled={creatingLink || !validDestination}>
                     <IconPlus className="size-3.5" />
-                    {isZh ? "生成" : "Add"}
+                    {isZh ? "生成短链" : "Create shortlink"}
                   </Button>
                 </div>
               </div>
-            </form>
+              <div className="sm:col-span-12 min-w-0">
+                {validDestination ? <p className="text-xs text-muted-foreground break-all">{channelUrl(destination.href, newChannel)}</p>
+                  : <p role="alert" className="text-xs text-destructive">{isZh ? "请使用本项目同源的 HTTPS 落地页" : "Use an HTTPS page on this project’s origin"}</p>}
+              </div>
+            </form>}
+            {createdCode && <ChannelLinkCopy key={createdCode} url={`${siteOrigin}/r/${createdCode}`} isZh={isZh} short />}
 
             <div className="rounded-lg border overflow-x-auto">
               <Table>
@@ -377,6 +399,7 @@ export default function AttributionAnalyticsView({
                                 variant="outline"
                                 size="sm"
                                 className="h-7 px-2 text-xs"
+                                disabled={isSample}
                                 onClick={() => copyText(`lk-${lk.code}`, fullUrl, isZh ? "短链已复制" : "Shortlink copied")}
                               >
                                 {copiedId === `lk-${lk.code}` ? <IconCheck className="size-3.5" /> : <IconCopy className="size-3.5" />}

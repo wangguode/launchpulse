@@ -9,11 +9,13 @@
  * 7. GET  /api/admin/overview  — 受 ADMIN_API_KEY 保护的内部指挥台同步接口（对接开源 PocketBase）
  */
 
+import { campaignSlug, channelUrl, isChannel, parseSafePublicHttpsUrl, parseLandingPage } from "./src/lib/channel-links";
 import {
   handleAutofillBrandKit,
   handleDeepLiveScan,
   handleGenerateRadarReply,
   handleGetPublicReport,
+  handleReportPreview,
   handleRunRadarScan,
   handleSaveBrandKit,
   handleSaveDirectoryPref,
@@ -132,45 +134,6 @@ function jsonResponse(payload: unknown, status = 200): Response {
       ...SECURITY_HEADERS,
     },
   });
-}
-
-function parseSafePublicHttpsUrl(rawInput: string): URL | null {
-  try {
-    const trimmed = rawInput.trim();
-    const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
-    const parsed = new URL(withProto);
-    if (parsed.protocol !== "https:") return null;
-    const host = parsed.hostname.toLowerCase();
-    if (
-      host === "localhost" ||
-      host === "0.0.0.0" ||
-      host.endsWith(".local") ||
-      host.endsWith(".internal") ||
-      !host.includes(".") ||
-      host.startsWith("[") ||
-      host.includes(":")
-    ) {
-      return null;
-    }
-    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) {
-      const parts = host.split(".").map(Number);
-      if (
-        parts[0] === 0 ||
-        parts[0] === 10 ||
-        parts[0] === 127 ||
-        (parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127) ||
-        (parts[0] === 169 && parts[1] === 254) ||
-        (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) ||
-        (parts[0] === 192 && parts[1] === 168) ||
-        (parts[0] === 198 && (parts[1] === 18 || parts[1] === 19))
-      ) {
-        return null;
-      }
-    }
-    return parsed;
-  } catch {
-    return null;
-  }
 }
 
 async function safeGet(url: string, timeoutMs = 6000) {
@@ -1746,12 +1709,7 @@ async function handleDashboardSaveCampaign(request: Request, env: Env): Promise<
     }
 
     // 使用完整规范化域名生成 slug，彻底避免 app.foo.com 与 app.bar.com 冲突静默覆盖
-    const slug = target.hostname
-      .replace(/^www\./, "")
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "")
-      .slice(0, 48);
+    const slug = campaignSlug(target);
 
     await env.DB.prepare(
       `INSERT INTO campaigns (user_email, slug, product_name, target_url, tagline, competitors, status, updated_at)
@@ -1846,18 +1804,18 @@ async function handleDashboardCreateLink(request: Request, env: Env): Promise<Re
       destinationUrl?: string;
     };
     const campaignId = Number(body.campaignId || 0);
-    let rawDest = (body.destinationUrl || "").trim();
-    if (!rawDest && campaignId > 0) {
-      const camp = await env.DB.prepare(`SELECT target_url FROM campaigns WHERE id = ?1 AND user_email = ?2 LIMIT 1`)
-        .bind(campaignId, user.email)
-        .first<{ target_url: string }>();
-      rawDest = camp?.target_url || "";
+    if (!Number.isSafeInteger(campaignId) || campaignId <= 0 || !isChannel(body.channel)) {
+      return jsonResponse({ error: "Select a project and a valid channel." }, 400);
     }
-    const target = parseSafePublicHttpsUrl(rawDest);
-    if (!target) return jsonResponse({ error: "Please provide a valid public HTTPS destination URL." }, 400);
-    const channel = ["directory", "community", "seo", "social", "custom"].includes(body.channel || "")
-      ? body.channel!
-      : "custom";
+    const camp = await env.DB.prepare(`SELECT target_url FROM campaigns WHERE id = ?1 AND user_email = ?2 LIMIT 1`)
+      .bind(campaignId, user.email)
+      .first<{ target_url: string }>();
+    if (!camp) return jsonResponse({ error: "Campaign not found" }, 404);
+    const target = parseLandingPage(body.destinationUrl?.trim() || camp.target_url);
+    if (!target || target.origin !== new URL(camp.target_url).origin) {
+      return jsonResponse({ error: "Use an HTTPS landing page on this project's origin." }, 400);
+    }
+    const channel = body.channel;
     const label = (body.label || "Custom Campaign Link").trim().slice(0, 80);
     const code = randomShortCode(channel.slice(0, 3));
     await env.DB.prepare(
@@ -1912,8 +1870,16 @@ async function handleShortLinkRedirect(code: string, request: Request, env: Env)
   const ua = request.headers.get("user-agent") || "";
   const device = /mobile|android|iphone|ipad/i.test(ua) ? "mobile" : "desktop";
   const reqRefParam = (new URL(request.url).searchParams.get("ref") || "").replace(/[^a-zA-Z0-9-_]/g, "").slice(0, 48);
-  const referer = (request.headers.get("referer") || (reqRefParam ? `dir:${reqRefParam}` : "")).slice(0, 200);
+  // Store the referring origin only, never a source path or query string.
+  let referer = reqRefParam ? `dir:${reqRefParam}` : "";
+  try {
+    const source = new URL(request.headers.get("referer") || "");
+    if (source.protocol === "https:" || source.protocol === "http:") referer = source.origin.slice(0, 200);
+  } catch { /* no usable referrer */ }
   const cfCountry = ((request as Request & { cf?: { country?: string } }).cf?.country || "UN").slice(0, 8);
+
+  const dest = channelUrl(link.destination_url, link.channel, reqRefParam, link.code);
+  if (!dest) return new Response("Invalid destination", { status: 404 });
 
   // 仅对真实 GET 访问计入点击，避免 HEAD 探测虚增点击数
   if (request.method === "GET") {
@@ -1932,18 +1898,6 @@ async function handleShortLinkRedirect(code: string, request: Request, env: Env)
     } catch {
       // ignore
     }
-  }
-
-  let dest = link.destination_url;
-  try {
-    const destUrl = new URL(link.destination_url);
-    destUrl.searchParams.set("utm_source", "launchpulse");
-    destUrl.searchParams.set("utm_medium", link.channel);
-    if (reqRefParam) destUrl.searchParams.set("utm_content", reqRefParam);
-    destUrl.searchParams.set("lp_ref", link.code);
-    dest = destUrl.toString();
-  } catch {
-    // fallback raw url
   }
 
   return new Response(null, {
@@ -2031,6 +1985,12 @@ async function handlePixelConversion(request: Request, env: Env): Promise<Respon
       });
     }
 
+    // A console ping validates the code and origin only. Never write or deduplicate a real event.
+    if (body.test === true) {
+      return new Response(JSON.stringify({ ok: true, test: true }), {
+        headers: { "Content-Type": "application/json", ...corsHeaders },
+      });
+    }
     const ev = body.event === "purchase" ? "purchase" : "signup";
     // 控制台自测按钮不计入美元收入，真实目标站单笔回传上限 $5,000 防异常溢出
     const val = isSelfConsole && !isAuthorizedTarget
@@ -3085,6 +3045,11 @@ export default {
       const user = await getSessionUser(request, env);
       if (!user) return jsonResponse({ error: "Unauthorized" }, 401);
       return handleTestRadarWebhook(request);
+    }
+    if (url.pathname === "/api/dashboard/report-preview" && request.method === "GET") {
+      const user = await getSessionUser(request, env);
+      if (!user) return jsonResponse({ error: "Unauthorized" }, 401);
+      return handleReportPreview(request, env, user);
     }
     if (url.pathname === "/api/dashboard/public-report" && request.method === "POST") {
       const user = await getSessionUser(request, env);

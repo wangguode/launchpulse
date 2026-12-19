@@ -11,6 +11,7 @@ import {
   IconCopy,
   IconExternalLink,
   IconFileCode,
+  IconLink,
   IconPlayerPlay,
   IconSearch,
   IconShieldCheck,
@@ -1013,7 +1014,26 @@ export default function HomeClient({ sampleAudits }: { sampleAudits: StartupAudi
           </CardContent>
         </Card>
 
-        <div className="grid sm:grid-cols-2 gap-4">
+        <div className="grid md:grid-cols-3 gap-4">
+          <Link href="/tools/channel-links" className="block group">
+            <Card className="hover:bg-accent/40 transition-colors h-full">
+              <CardHeader className="flex flex-row items-center justify-between gap-4">
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border bg-muted/60">
+                    <IconLink className="size-4 text-primary" />
+                  </div>
+                  <div className="min-w-0">
+                    <CardTitle className="text-sm">{isZh ? "创建渠道链接" : "Channel Link Builder"}</CardTitle>
+                    <CardDescription className="text-xs mt-1">
+                      {isZh ? "为产品生成并复制带 UTM 的推广链接" : "Copy UTM links for your product, no sign-in required"}
+                    </CardDescription>
+                  </div>
+                </div>
+                <IconArrowUpRight className="size-4 text-muted-foreground group-hover:text-foreground transition-colors shrink-0" />
+              </CardHeader>
+            </Card>
+          </Link>
+
           <Link href="/tools/aeo-checker" className="block group">
             <Card className="hover:bg-accent/40 transition-colors h-full">
               <CardHeader className="flex flex-row items-center justify-between gap-4">

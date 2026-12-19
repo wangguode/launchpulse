@@ -299,7 +299,7 @@ export default function DashboardPage() {
   }, [data]);
 
   const handleSwitchProject = async (nextId: number) => {
-    setSelectedCampaignId(nextId);
+    if (isSampleMode) setSelectedCampaignId(nextId);
     setWaveApprovedNotice(false);
     syncUrlParams(view, nextId);
     if (!isSampleMode) await loadOverview(nextId);
@@ -670,8 +670,12 @@ export default function DashboardPage() {
     async (opts?: { title?: string; showRevenue?: boolean }) => {
       if (isSampleMode) {
         const url = `${getSiteOrigin()}/report?id=demo-acmeflow`;
-        navigator.clipboard?.writeText(url).catch(() => {});
-        toast.success(isZh ? "已复制体验公开战报链接" : "Sample report URL copied");
+        try {
+          await navigator.clipboard.writeText(url);
+          toast.success(isZh ? "已复制体验公开战报链接" : "Sample report URL copied");
+        } catch {
+          toast.info(url);
+        }
         return;
       }
       if (!activeCampaign) {
@@ -686,11 +690,11 @@ export default function DashboardPage() {
           body: JSON.stringify({
             campaignId: activeCampaign.id,
             title:
-              opts?.title ||
+              opts?.title || data?.publicReport?.title ||
               (isZh
                 ? `${activeCampaign.product_name} · 增长归因战报`
                 : `${activeCampaign.product_name} · Growth & Attribution Report`),
-            showRevenue: opts?.showRevenue ?? true,
+            showRevenue: opts?.showRevenue ?? (data?.publicReport ? Boolean(data.publicReport.show_revenue) : true),
           }),
         });
         const json = (await res.json().catch(() => ({}))) as { reportUrl?: string; error?: string };
@@ -698,14 +702,18 @@ export default function DashboardPage() {
           toast.error(json.error || (isZh ? "生成公开战报失败" : "Failed to publish report"));
           return;
         }
-        navigator.clipboard?.writeText(json.reportUrl).catch(() => {});
-        toast.success(isZh ? "公开只读战报已更新并复制链接" : "Public report URL copied");
+        try {
+          await navigator.clipboard.writeText(json.reportUrl);
+          toast.success(isZh ? "公开只读战报已更新并复制链接" : "Public report URL copied");
+        } catch {
+          toast.info(isZh ? "报表已更新，请手动复制链接" : "Report updated. Copy the link manually.", { description: json.reportUrl });
+        }
         await loadOverview(activeCampaign.id);
       } finally {
         setSharingReport(false);
       }
     },
-    [activeCampaign, isSampleMode, isZh, loadOverview]
+    [activeCampaign, data?.publicReport, isSampleMode, isZh, loadOverview]
   );
 
   const handleCheckout = async (plan: "blitz" | "radar" | "dfy") => {
@@ -1123,11 +1131,11 @@ export default function DashboardPage() {
 
         {view === "analytics" && hasProject && (
           <AttributionAnalyticsView
+            key={activeCampaign?.id}
             campaignId={activeCampaign?.id || 0}
             targetUrl={activeCampaign?.target_url || ""}
             links={data.links}
             stats={data.stats}
-            ledger={ledger}
             isZh={isZh}
             isSample={isSampleMode}
             onRefresh={() => loadOverview(activeCampaign?.id)}

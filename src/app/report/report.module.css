@@ -1,0 +1,38 @@
+@media screen and (min-width: 1024px) and (max-height: 820px) {
+  .report {
+    --report-gap: 16px;
+    --plot-height: 192px;
+    --panel-padding: 16px;
+  }
+}
+
+@media print {
+  html[data-theme]:has(.report) {
+    color-scheme: light !important;
+    --background: white;
+    --foreground: #0f172a;
+    --card-foreground: var(--foreground);
+    --muted-foreground: #475569;
+    --chart-1: #2563eb;
+    --border: #cbd5e1;
+    --frost-card: white;
+    --frost-hairline: var(--border);
+  }
+
+  .report [data-slot="card"] {
+    break-inside: avoid;
+    box-shadow: none;
+    backdrop-filter: none;
+  }
+
+  /* Chrome can print before ResizeObserver updates the screen-sized SVG. */
+  .report :global(.recharts-responsive-container) > div,
+  .report :global(.recharts-wrapper) {
+    width: 100% !important;
+    height: 100% !important;
+  }
+
+  .report :global(.recharts-tooltip-wrapper) {
+    display: none;
+  }
+}

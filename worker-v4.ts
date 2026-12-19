@@ -1,3 +1,5 @@
+import { sampleReport } from "./src/lib/report-sample";
+
 /**
  * LaunchPulse V4 Growth OS 核心后端模块
  * ----------------------------------------------------------------------
@@ -2485,168 +2487,104 @@ export async function handleUpsertPublicReport(
 
 export async function handleGetPublicReport(shareIdRaw: string, env: V4Env): Promise<Response> {
   if (!env.DB) return jsonRes({ error: "DB not bound" }, 500);
-  const shareId = shareIdRaw.toLowerCase().replace(/[^a-z0-9-_]/g, "").slice(0, 32);
+  const shareId = /^[a-z0-9_-]{1,32}$/i.test(shareIdRaw) ? shareIdRaw.toLowerCase() : "";
   if (!shareId) return jsonRes({ error: "Missing shareId" }, 400);
 
-  // 内置官方 AcmeFlow 示例公开战报（让访客零登录即可体验高质感公开战报）
-  if (shareId === "demo-acmeflow") {
-    const series = Array.from({ length: 14 }, (_, i) => ({
-      date: new Date(Date.now() - (13 - i) * 86400 * 1000).toISOString().slice(0, 10),
-      clicks: 74 + Math.round(i * 4.5 + (i % 3) * 7),
-      conversions: 3 + (i % 4),
-      revenueUsd: 116 + (i % 4) * 29,
-    }));
-    return jsonRes({
-      shareId,
-      title: "AcmeFlow · 30-Day LaunchPulse Growth Report",
-      productName: "AcmeFlow",
-      targetUrl: "https://acmeflow.example",
-      showRevenue: true,
-      generatedAt: new Date().toISOString(),
-      stats: {
-        totalClicks: 1408,
-        totalConversions: 54,
-        conversionRate: 3.8,
-        attributedRevenueUsd: 2088,
-        rpv: 1.48,
-        roiMultiple: 53.5,
-        directoriesLive: 26,
-        directoriesTotal: 100,
-        funnel: { clicks: 1408, qualifiedVisits: 1183, signups: 54, purchases: 18 },
-        dailySeries: series,
-        channelBreakdown: [
-          { channel: "directory", clicks: 788, conversions: 38, revenueUsd: 1102, cvr: 4.8 },
-          { channel: "community", clicks: 408, conversions: 25, revenueUsd: 725, cvr: 6.1 },
-          { channel: "seo", clicks: 212, conversions: 9, revenueUsd: 261, cvr: 4.2 },
-        ],
-        topDirectories: [
-          { name: "SourceForge Software", dr: 91, linkType: "dofollow", url: "https://sourceforge.net" },
-          { name: "DEV.to #showdev", dr: 85, linkType: "nofollow", url: "https://dev.to" },
-          { name: "AlternativeTo", dr: 82, linkType: "nofollow", url: "https://alternativeto.net" },
-          { name: "There's An AI For That", dr: 78, linkType: "dofollow", url: "https://theresanaiforthat.com" },
-          { name: "BetaList", dr: 76, linkType: "dofollow", url: "https://betalist.com" },
-          { name: "SaaSHub", dr: 74, linkType: "dofollow", url: "https://www.saashub.com" },
-        ],
-      },
-    });
-  }
-
-  const rpt = await env.DB.prepare(
-    `SELECT pr.share_id, pr.campaign_id, pr.user_email, pr.title, pr.show_revenue, c.product_name, c.target_url
-     FROM public_reports pr
-     JOIN campaigns c ON c.id = pr.campaign_id
+  if (shareId === "demo-acmeflow") return jsonRes(sampleReport());
+  const report = await env.DB.prepare(
+    `SELECT pr.share_id, c.id AS campaign_id, c.user_email, c.slug, pr.title, pr.show_revenue, c.product_name, c.target_url
+     FROM public_reports pr JOIN campaigns c ON c.id = pr.campaign_id AND c.user_email = pr.user_email
      WHERE pr.share_id = ?1 LIMIT 1`
-  )
-    .bind(shareId)
-    .first<{
-      share_id: string;
-      campaign_id: number;
-      user_email: string;
-      title: string;
-      show_revenue: number;
-      product_name: string;
-      target_url: string;
-    }>();
-  if (!rpt) return jsonRes({ error: "Public report not found" }, 404);
+  ).bind(shareId).first<ReportProject>();
+  if (!report) return jsonRes({ error: "Public report not found" }, 404);
+  return readChannelReport(env.DB, report);
+}
 
-  const [linksRes, clicksDailyRes, convDailyRes, convSumRes, convByCodeRes, liveDirsRes] = await Promise.all([
-    env.DB.prepare(`SELECT code, channel, clicks_count, conversions_count FROM tracking_links WHERE campaign_id = ?1`)
-      .bind(rpt.campaign_id)
-      .all<{ code: string; channel: string; clicks_count: number; conversions_count: number }>(),
-    env.DB.prepare(
-      `SELECT substr(clicked_at, 1, 10) as day, COUNT(*) as cnt FROM link_clicks WHERE campaign_id = ?1 AND clicked_at >= datetime('now', '-30 days') GROUP BY day ORDER BY day ASC`
-    )
-      .bind(rpt.campaign_id)
-      .all<{ day: string; cnt: number }>(),
-    env.DB.prepare(
-      `SELECT substr(created_at, 1, 10) as day, COUNT(*) as cnt, COALESCE(SUM(value_usd), 0) as rev FROM conversions WHERE campaign_id = ?1 AND created_at >= datetime('now', '-30 days') GROUP BY day ORDER BY day ASC`
-    )
-      .bind(rpt.campaign_id)
-      .all<{ day: string; cnt: number; rev: number }>(),
-    env.DB.prepare(
-      `SELECT event_type, COUNT(*) as cnt, COALESCE(SUM(value_usd), 0) as rev FROM conversions WHERE campaign_id = ?1 GROUP BY event_type`
-    )
-      .bind(rpt.campaign_id)
-      .all<{ event_type: string; cnt: number; rev: number }>(),
-    env.DB.prepare(
-      `SELECT code, COALESCE(SUM(value_usd), 0) as rev FROM conversions WHERE campaign_id = ?1 GROUP BY code`
-    )
-      .bind(rpt.campaign_id)
-      .all<{ code: string; rev: number }>(),
-    env.DB.prepare(
-      `SELECT directory_name as name, dr, live_backlink_url as url FROM directory_submissions WHERE customer_email = ?1 AND status = 'live' ORDER BY dr DESC LIMIT 12`
-    )
-      .bind(rpt.user_email)
-      .all<{ name: string; dr: number; url: string }>(),
+interface ReportProject {
+  share_id: string | null;
+  campaign_id: number;
+  user_email: string;
+  slug: string;
+  title: string;
+  show_revenue: number;
+  product_name: string;
+  target_url: string;
+}
+
+// Owner-only, read-only preview. No publication, share ID issuance or change to export entitlements.
+export async function handleReportPreview(request: Request, env: V4Env, user: SessionUser) {
+  if (!env.DB) return jsonRes({ error: "DB not bound" }, 500);
+  const id = Number(new URL(request.url).searchParams.get("campaignId"));
+  if (!Number.isSafeInteger(id) || id < 1) return jsonRes({ error: "Missing campaignId" }, 400);
+  const project = await env.DB.prepare(
+    `SELECT NULL AS share_id, c.id AS campaign_id, c.user_email, c.slug, COALESCE(pr.title, '') AS title,
+            COALESCE(pr.show_revenue, 1) AS show_revenue, c.product_name, c.target_url
+     FROM campaigns c LEFT JOIN public_reports pr ON pr.campaign_id = c.id AND pr.user_email = c.user_email
+     WHERE c.id = ?1 AND c.user_email = ?2 LIMIT 1`
+  ).bind(id, user.email).first<ReportProject>();
+  if (!project) return jsonRes({ error: "Project not found" }, 404);
+  const response = await readChannelReport(env.DB, project);
+  response.headers.set("Cache-Control", "private, no-store");
+  return response;
+}
+
+async function readChannelReport(db: NonNullable<V4Env["DB"]>, rpt: ReportProject) {
+  // Anchor both queries and the chart to the same UTC midnight, including today.
+  const now = Date.now();
+  const day = (offset: number) => new Date(now + offset * 86400000).toISOString().slice(0, 10);
+  const args = [rpt.campaign_id, rpt.user_email, day(-29), day(1)];
+  const showRevenue = Boolean(rpt.show_revenue);
+  const [clicks, events, directories] = await Promise.all([
+    db.prepare(`SELECT substr(clicked_at,1,10) AS day, channel, COUNT(*) AS cnt FROM link_clicks
+      WHERE campaign_id = ?1 AND user_email = ?2 AND clicked_at >= ?3 AND clicked_at < ?4 GROUP BY day, channel`)
+      .bind(...args).all<{ day: string; channel: string; cnt: number }>(),
+    db.prepare(`SELECT substr(e.created_at,1,10) AS day, COALESCE(l.channel, 'unknown') AS channel,
+        e.event_type, COUNT(*) AS cnt, COALESCE(SUM(e.value_usd),0) AS rev
+      FROM conversions e LEFT JOIN tracking_links l ON l.code = e.code AND l.campaign_id = e.campaign_id AND l.user_email = e.user_email
+      WHERE e.campaign_id = ?1 AND e.user_email = ?2 AND e.created_at >= ?3 AND e.created_at < ?4
+      GROUP BY day, l.channel, e.event_type`)
+      .bind(...args).all<{ day: string; channel: string; event_type: string; cnt: number; rev: number }>(),
+    db.prepare(`SELECT directory_name AS name, dr, live_backlink_url AS url FROM directory_submissions
+      WHERE customer_email = ?1 AND slug = ?2 AND status = 'live' ORDER BY dr DESC`)
+      .bind(rpt.user_email, rpt.slug).all<{ name: string; dr: number; url: string }>(),
   ]);
 
-  const links = linksRes.results || [];
-  const totalClicks = links.reduce((s, l) => s + Number(l.clicks_count || 0), 0);
-  const totalConversions = links.reduce((s, l) => s + Number(l.conversions_count || 0), 0);
-  let signups = 0;
-  let purchases = 0;
-  let rev = 0;
-  for (const r of convSumRes.results || []) {
-    rev += Number(r.rev || 0);
-    if (r.event_type === "purchase") purchases += Number(r.cnt || 0);
-    else signups += Number(r.cnt || 0);
+  const empty = () => ({ clicks: 0, conversions: 0, revenueUsd: 0 });
+  const dailySeries = Array.from({ length: 30 }, (_, i) => ({ date: day(i - 29), ...empty() }));
+  const days = new Map(dailySeries.map(row => [row.date, row]));
+  const channels = new Map<string, ReturnType<typeof empty>>();
+  const totals = empty();
+  let signups = 0, purchases = 0;
+  function record(date: string, channel: string, clicks: number, conversions: number, revenue: number) {
+    const daily = days.get(date);
+    if (!daily) return;
+    const group = channels.get(channel) ?? empty();
+    channels.set(channel, group);
+    for (const row of [daily, group, totals]) {
+      row.clicks += clicks;
+      row.conversions += conversions;
+      if (showRevenue) row.revenueUsd += revenue;
+    }
   }
-
-  const showRev = Boolean(rpt.show_revenue);
-  const cMap = new Map((clicksDailyRes.results || []).map((r) => [r.day, Number(r.cnt)]));
-  const vMap = new Map((convDailyRes.results || []).map((r) => [r.day, Number(r.cnt)]));
-  const rMap = new Map((convDailyRes.results || []).map((r) => [r.day, Number(r.rev || 0)]));
-  const dailySeries = Array.from({ length: 14 }, (_, i) => {
-    const d = new Date(Date.now() - (13 - i) * 86400 * 1000).toISOString().slice(0, 10);
-    return {
-      date: d,
-      clicks: cMap.get(d) || 0,
-      conversions: vMap.get(d) || 0,
-      revenueUsd: showRev ? rMap.get(d) || 0 : 0,
-    };
-  });
-
-  const codeRevMap = new Map((convByCodeRes.results || []).map((r) => [r.code, Number(r.rev || 0)]));
-  const chMap = new Map<string, { clicks: number; conversions: number; revenueUsd: number }>();
-  for (const l of links) {
-    const cur = chMap.get(l.channel) || { clicks: 0, conversions: 0, revenueUsd: 0 };
-    cur.clicks += Number(l.clicks_count || 0);
-    cur.conversions += Number(l.conversions_count || 0);
-    cur.revenueUsd += showRev ? codeRevMap.get(l.code) || 0 : 0;
-    chMap.set(l.channel, cur);
+  for (const r of clicks.results ?? []) record(r.day, r.channel, r.cnt, 0, 0);
+  for (const r of events.results ?? []) {
+    record(r.day, r.channel, 0, r.cnt, r.rev);
+    if (r.event_type === "signup") signups += r.cnt;
+    if (r.event_type === "purchase" || r.event_type === "paid") purchases += r.cnt;
   }
-
+  const rate = (row: typeof totals) => row.clicks ? Number((100 * row.conversions / row.clicks).toFixed(2)) : null;
+  const live = directories.results ?? [];
   return jsonRes({
-    shareId: rpt.share_id,
-    title: rpt.title,
-    productName: rpt.product_name,
-    targetUrl: rpt.target_url,
-    showRevenue: showRev,
-    generatedAt: new Date().toISOString(),
+    ...(rpt.share_id === null ? { campaignId: rpt.campaign_id } : {}),
+    shareId: rpt.share_id, title: rpt.title, productName: rpt.product_name, targetUrl: rpt.target_url,
+    showRevenue, generatedAt: new Date(now).toISOString(),
     stats: {
-      totalClicks,
-      totalConversions,
-      conversionRate: totalClicks > 0 ? Number(((totalConversions / totalClicks) * 100).toFixed(2)) : 0,
-      attributedRevenueUsd: showRev ? rev : 0,
-      rpv: showRev && totalClicks > 0 ? Number((rev / totalClicks).toFixed(2)) : 0,
-      roiMultiple: showRev && rev > 0 ? Number((rev / 39).toFixed(1)) : 0,
-      directoriesLive: (liveDirsRes.results || []).length,
-      directoriesTotal: 100,
-      funnel: {
-        clicks: totalClicks,
-        qualifiedVisits: Math.round(totalClicks * 0.84),
-        signups,
-        purchases: showRev ? purchases : 0,
-      },
+      totalClicks: totals.clicks, totalConversions: totals.conversions, conversionRate: rate(totals),
+      attributedRevenueUsd: totals.revenueUsd,
+      funnel: { clicks: totals.clicks, signups, purchases: showRevenue ? purchases : 0 },
       dailySeries,
-      channelBreakdown: Array.from(chMap.entries()).map(([channel, v]) => ({
-        channel,
-        clicks: v.clicks,
-        conversions: v.conversions,
-        revenueUsd: v.revenueUsd,
-        cvr: v.clicks > 0 ? Number(((v.conversions / v.clicks) * 100).toFixed(2)) : 0,
-      })),
-      topDirectories: (liveDirsRes.results || []).map((d) => ({ ...d, linkType: "dofollow" })),
+      channelBreakdown: Array.from(channels, ([channel, row]) => ({ channel, ...row, cvr: rate(row) })),
+      directoriesLive: live.length, topDirectories: live.slice(0, 12),
     },
   });
 }

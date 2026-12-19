@@ -1,0 +1,139 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import {
+  IconArrowRight, IconChartBar, IconCheck, IconCircles,
+  IconExternalLink, IconGridDots, IconLink, IconMessages, IconSearch, IconShare,
+} from "@tabler/icons-react";
+import { useI18n } from "@/components/I18nProvider";
+import PublicChannelPage from "@/components/PublicChannelPage";
+import ChannelLinkCopy from "@/components/ChannelLinkCopy";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { CHANNELS, channelUrl, validPlacement, parseLandingPage } from "@/lib/channel-links";
+
+const preset = "https://statementflow.win/";
+const options = {
+  directory: { icon: IconGridDots, en: "Directory", zh: "目录", sites: ["producthunt", "betalist", "alternativeto"] },
+  community: { icon: IconMessages, en: "Community", zh: "社区", sites: ["github", "reddit", "hackernews"] },
+  seo: { icon: IconSearch, en: "SEO", zh: "搜索", sites: ["comparison", "alternatives", "guide"] },
+  social: { icon: IconShare, en: "Social", zh: "社交", sites: ["linkedin", "x-bio", "youtube"] },
+  custom: { icon: IconCircles, en: "Custom", zh: "自定义", sites: ["newsletter", "partner", "footer"] },
+};
+
+export default function ChannelLinksPage() {
+  const isZh = useI18n().locale === "zh";
+  const destinationField = useRef<HTMLInputElement>(null);
+  const [destination, setDestination] = useState(preset);
+  const [medium, setMedium] = useState<typeof CHANNELS[number]>("directory");
+  const [placement, setPlacement] = useState("");
+  useEffect(() => {
+    // Dashboard handoff: only the project origin, never an account ID or query string.
+    const site = parseLandingPage(new URLSearchParams(window.location.hash.slice(1)).get("site") ?? "");
+    if (site) setDestination(`${site.origin}/`);
+  }, []);
+  const invalidPlacement = !validPlacement(placement.trim());
+  const invalidDestination = !parseLandingPage(destination);
+  const url = channelUrl(destination, medium, placement.trim());
+  const params = url ? new URL(url).searchParams : null;
+
+  const fields = [
+    ["utm_source", isZh ? "来源" : "Source"],
+    ["utm_medium", isZh ? "渠道" : "Channel"],
+    ["utm_campaign", isZh ? "活动" : "Campaign"],
+    ["utm_content", isZh ? "版位" : "Placement"],
+  ];
+
+  return (
+    <PublicChannelPage action={
+      <Link className="inline-flex items-center gap-2 rounded-md hover:underline" href="/report?id=demo-acmeflow">
+        <IconChartBar className="size-4" />{isZh ? "查看示例报表" : "Sample report"}
+      </Link>
+    }>
+      <h1 className="lp-display text-[28px] leading-tight sm:text-[34px]">{isZh ? "创建渠道链接" : "Channel link builder"}</h1>
+      <p className="mt-2 mb-6 text-[15px] leading-relaxed text-muted-foreground">
+        {isZh ? "为落地页添加 UTM 参数，在浏览器中生成直链，无需登录。" : "Add UTM tags to a landing page in your browser. No sign-in required."}
+      </p>
+      <div className="grid gap-5 lg:grid-cols-2">
+        <Card className="min-w-0 sm:[--card-spacing:--spacing(6)]">
+          <CardHeader>
+            <h2 className="flex items-center gap-2 text-lg font-semibold"><IconLink className="size-5" />{isZh ? "投放设置" : "Link settings"}</h2>
+          </CardHeader>
+          <CardContent className="space-y-5 sm:space-y-6">
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <Label htmlFor="destination">{isZh ? "落地页网址" : "Landing page URL"}</Label>
+                {destination === preset && !placement ? (
+                  <span className="text-[13px] text-muted-foreground">{isZh ? "示例：StatementFlow" : "Example: StatementFlow"}</span>
+                ) : (
+                  <Button size="xs" variant="ghost" className="-my-1 -mr-2 text-[13px] text-muted-foreground underline decoration-dotted underline-offset-4"
+                    onClick={() => {
+                      setDestination(preset);
+                      setPlacement("");
+                      destinationField.current?.focus();
+                    }}>
+                    {isZh ? "使用示例" : "Use example"}
+                  </Button>
+                )}
+              </div>
+              <Input ref={destinationField} id="destination" className="h-11 border-muted-foreground/50 placeholder:text-muted-foreground" type="url" autoComplete="off" spellCheck={false} value={destination} onFocus={e => { if (destination === preset) e.target.select(); }} onChange={e => setDestination(e.target.value)} placeholder="https://example.com/pricing" aria-invalid={invalidDestination} aria-describedby={invalidDestination ? "destination-error" : undefined} />
+              {invalidDestination && <p id="destination-error" role="alert" className="text-[13px] text-red-700 dark:text-red-300">{isZh ? "请输入不含账号密码的公开 HTTPS 网址。" : "Use a public HTTPS URL without credentials."}</p>}
+            </div>
+            <fieldset className="min-w-0">
+              <legend className="mb-2 text-sm font-medium">{isZh ? "投放渠道" : "Channel"}</legend>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                {CHANNELS.map(channel => {
+                  const { icon: Icon, en, zh } = options[channel];
+                  return (
+                    <label key={channel} className="relative flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-input text-[13px] font-medium text-muted-foreground hover:bg-accent has-checked:border-foreground has-checked:bg-accent has-checked:text-foreground has-checked:shadow-xs has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring max-sm:last:col-span-2 sm:h-[76px] sm:flex-col">
+                      <input type="radio" className="sr-only" name="channel" value={channel} checked={medium === channel} onChange={() => setMedium(channel)} />
+                      <Icon className="size-[19px]" stroke={1.7} />{isZh ? zh : en}
+                      {medium === channel && <IconCheck className="absolute top-1.5 right-1.5 size-3.5" stroke={2.4} />}
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+            <div className="space-y-2">
+              <Label htmlFor="placement">{isZh ? "站点或版位" : "Site or placement"}<span className="text-[13px] font-normal text-muted-foreground">{isZh ? "可选" : "Optional"}</span></Label>
+              <Input id="placement" className="h-11 border-muted-foreground/50 placeholder:text-muted-foreground" autoComplete="off" spellCheck={false} aria-invalid={invalidPlacement} aria-describedby={invalidPlacement ? "placement-error" : undefined} value={placement} maxLength={48} onChange={e => setPlacement(e.target.value)} placeholder={isZh ? "输入标识或选择下方示例" : "Enter a label or choose one below"} />
+              {invalidPlacement && <p id="placement-error" role="alert" className="text-[13px] text-red-700 dark:text-red-300">{isZh ? "只用文字、数字、空格、点、下划线或短横线。" : "Use letters, digits, spaces, periods, underscores or hyphens, not a URL or email."}</p>}
+              <div className="flex flex-wrap gap-2 pt-1">
+                {options[medium].sites.map(site => (
+                  <Button key={site} size="sm" variant="outline" className="rounded-full aria-pressed:border-foreground!" aria-pressed={placement === site} onClick={() => setPlacement(placement === site ? "" : site)}>
+                    {placement === site && <IconCheck />}{site}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+        <Card className="min-w-0 sm:[--card-spacing:--spacing(6)]">
+          <CardHeader>
+            <h2 className="flex items-center gap-2 text-lg font-semibold"><IconExternalLink className="size-5" />{isZh ? "UTM 直链" : "Tagged URL"}</h2>
+          </CardHeader>
+          <CardContent className="flex flex-1 flex-col gap-5">
+            {url ? <ChannelLinkCopy key={url} url={url} isZh={isZh} /> : (
+              <p className="lp-frost-well rounded-xl p-5 text-muted-foreground">{isZh ? "修正输入后即可复制链接。" : "Correct the highlighted fields to generate a link."}</p>
+            )}
+            <dl className="divide-y">
+              {fields.map(([key, label]) => (
+                <div key={key} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2.5 last:pb-0">
+                  <dt className="flex flex-wrap items-baseline gap-x-2 text-muted-foreground"><span className="min-w-20">{label}</span><span className="text-[13px]">{key}</span></dt>
+                  <dd className="max-w-full font-semibold [overflow-wrap:anywhere]">{params?.get(key) || (params ? <span className="font-normal text-muted-foreground">{isZh ? "未设置" : "Not set"}</span> : "—")}</dd>
+                </div>
+              ))}
+            </dl>
+          </CardContent>
+        </Card>
+      </div>
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-3 px-1 text-sm">
+        <p className="flex items-center gap-2 leading-relaxed text-muted-foreground"><IconChartBar className="size-4 shrink-0" />{isZh ? "报表只统计项目短链的点击，直链不计入。" : "Only project shortlinks count toward report clicks."}</p>
+        <Link className={buttonVariants({ variant: "outline" })} href="/dashboard?view=analytics">{isZh ? "前往归因分析" : "Open analytics"}<IconArrowRight /></Link>
+      </div>
+    </PublicChannelPage>
+  );
+}

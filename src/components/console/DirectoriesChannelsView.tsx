@@ -10,6 +10,7 @@ import {
   type ColumnDef,
   type SortingState,
 } from "@tanstack/react-table";
+import { channelUrl } from "@/lib/channel-links";
 import { toast } from "sonner";
 import {
   IconArrowsSort,
@@ -405,9 +406,9 @@ export default function DirectoriesChannelsView({
   });
 
   const siteOrigin = getSiteOrigin();
-  const activeDirTrackingUrl = activeDir
+  const activeDirTrackingUrl = !activeDir ? "" : activeDir.shortlinkCode
     ? `${siteOrigin}/r/${activeDir.shortlinkCode}?ref=${encodeURIComponent(activeDir.id)}`
-    : "";
+    : channelUrl(targetUrl, "directory", activeDir.id);
 
   return (
     <div className="flex flex-1 flex-col gap-5 p-4 md:p-6 min-w-0 tabular-nums">
@@ -899,7 +900,9 @@ export default function DirectoriesChannelsView({
                   {[
                     {
                       id: "url",
-                      label: isZh ? "带目录来源标记的归因短链" : "Directory Tracking Link (with ref)",
+                      label: activeDir.shortlinkCode
+                        ? (isZh ? "带目录来源标记的归因短链" : "Directory Tracking Link (with ref)")
+                        : (isZh ? "目录直链（不计短链点击）" : "Directory URL (no shortlink clicks)"),
                       val: activeDirTrackingUrl,
                     },
                     {
@@ -920,6 +923,7 @@ export default function DirectoriesChannelsView({
                           variant="ghost"
                           size="sm"
                           className="h-6 px-2 text-xs"
+                          disabled={!snip.val || (isSample && snip.id === "url")}
                           onClick={() => copyText(`snip-${snip.id}`, snip.val)}
                         >
                           {copiedId === `snip-${snip.id}` ? <IconCheck className="size-3" /> : <IconCopy className="size-3" />}
