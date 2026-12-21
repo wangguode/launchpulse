@@ -15,6 +15,8 @@
 - 12-Point AEO & AI Crawler Checker: https://pulse.statementflow.win/tools/aeo-checker
 - /llms.txt Manifest Generator: https://pulse.statementflow.win/tools/llms-txt-generator
 - 100+ SaaS Directory Finder: https://pulse.statementflow.win/tools/directory-finder
+- Shareable AEO diagnostic: https://pulse.statementflow.win/tools/aeo-checker?domain=example.com
+- Public changelog: https://pulse.statementflow.win/changelog
 
 ## Pricing
 - Launch Starter: $39 one-time self-serve kit (All 100+ verified direct Submit URLs + 1-click Brand Copy Pack + automated HTTP 200 backlink verifier + edge attribution shortlinks). Manual Done-For-You submissions are not included.

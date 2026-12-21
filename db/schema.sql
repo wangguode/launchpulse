@@ -57,6 +57,8 @@ CREATE TABLE IF NOT EXISTS customers_orders (
   status TEXT NOT NULL DEFAULT 'active', -- active | canceled | refunded
   magic_token TEXT UNIQUE NOT NULL,
   token_expires_at TEXT DEFAULT '',
+  email_sent INTEGER NOT NULL DEFAULT 0,
+  claimed_at TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -277,3 +279,86 @@ CREATE TABLE IF NOT EXISTS public_reports (
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_public_reports_email ON public_reports(user_email);
+
+-- ============================================================================
+-- Runtime / ops tables previously created only with CREATE TABLE IF NOT EXISTS
+-- in worker.ts. Keep these idempotent so existing D1 databases stay safe.
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS email_outbox (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  from_label TEXT NOT NULL DEFAULT 'StatementFlow',
+  to_email TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  body_text TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  sent_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS dfy_fulfillment_jobs (
+  order_id TEXT PRIMARY KEY,
+  customer_email TEXT NOT NULL,
+  target_url TEXT NOT NULL DEFAULT '',
+  slug TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'queued_wave1',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS show_hn_prospects (
+  domain TEXT PRIMARY KEY,
+  title TEXT NOT NULL DEFAULT '',
+  target_url TEXT NOT NULL,
+  hn_url TEXT NOT NULL DEFAULT '',
+  hn_author TEXT NOT NULL DEFAULT '',
+  founder_email TEXT NOT NULL DEFAULT '',
+  aeo_score INTEGER NOT NULL DEFAULT 60,
+  has_llms_txt INTEGER NOT NULL DEFAULT 0,
+  leaks_summary TEXT NOT NULL DEFAULT '',
+  audit_url TEXT NOT NULL DEFAULT '',
+  outreach_status TEXT NOT NULL DEFAULT 'queued',
+  buyer_threads_json TEXT NOT NULL DEFAULT '[]',
+  discovered_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS checkout_intents (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  work_email TEXT NOT NULL,
+  target_url TEXT NOT NULL DEFAULT '',
+  plan TEXT NOT NULL DEFAULT 'blitz',
+  country TEXT NOT NULL DEFAULT 'XX',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS creem_sku_overrides (
+  app_key TEXT NOT NULL,
+  plan_key TEXT NOT NULL,
+  product_id TEXT NOT NULL,
+  price_usd INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (app_key, plan_key)
+);
+
+CREATE TABLE IF NOT EXISTS d_orders (
+  order_id TEXT PRIMARY KEY,
+  checkout_id TEXT NOT NULL,
+  customer_email TEXT NOT NULL DEFAULT '',
+  state_code TEXT NOT NULL DEFAULT 'CA',
+  amount_usd INTEGER NOT NULL DEFAULT 19,
+  status TEXT NOT NULL DEFAULT 'paid',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS cron_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  job_name TEXT NOT NULL,
+  started_at TEXT NOT NULL,
+  finished_at TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'ok',
+  summary_json TEXT NOT NULL DEFAULT '{}',
+  error_message TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_cron_runs_job_started ON cron_runs(job_name, started_at);

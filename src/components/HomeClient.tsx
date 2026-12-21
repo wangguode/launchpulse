@@ -1187,6 +1187,9 @@ export default function HomeClient({ sampleAudits }: { sampleAudits: StartupAudi
             <Link href="/login" className="hover:text-foreground">
               {isZh ? "登录" : "Sign In"}
             </Link>
+            <Link href="/changelog" className="hover:text-foreground">
+              {isZh ? "更新日志" : "Changelog"}
+            </Link>
             <Link href="/privacy" className="hover:text-foreground">
               {isZh ? "隐私条款" : "Privacy"}
             </Link>

@@ -12,6 +12,7 @@ const STATIC_LAST_MODIFIED = {
   reportDemo: "2026-12-16",
   privacy: "2026-11-27",
   terms: "2026-12-21",
+  changelog: "2026-12-21",
 } as const;
 
 export default function sitemap(): MetadataRoute.Sitemap {
@@ -34,7 +35,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     ...auditEntries,
     {
       url: `${base}/tools/directory-finder`,
-      lastModified: STATIC_LAST_MODIFIED.directoryFinder,
+      lastModified: "2026-12-21",
       changeFrequency: "weekly",
       priority: 0.9,
     },
@@ -46,7 +47,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     },
     {
       url: `${base}/tools/aeo-checker`,
-      lastModified: STATIC_LAST_MODIFIED.aeoChecker,
+      lastModified: "2026-12-21",
       changeFrequency: "weekly",
       priority: 0.9,
     },
@@ -61,6 +62,12 @@ export default function sitemap(): MetadataRoute.Sitemap {
       lastModified: STATIC_LAST_MODIFIED.reportDemo,
       changeFrequency: "weekly",
       priority: 0.8,
+    },
+    {
+      url: `${base}/changelog`,
+      lastModified: STATIC_LAST_MODIFIED.changelog,
+      changeFrequency: "weekly",
+      priority: 0.6,
     },
     {
       url: `${base}/privacy`,
