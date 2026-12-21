@@ -472,8 +472,8 @@ export default function DynamicLiveAuditPage() {
                           className="inline-flex items-center gap-1 text-xs font-semibold text-amber-600 dark:text-amber-400 hover:underline cursor-pointer"
                         >
                           {isZh
-                            ? "原帖直达链接已锁定 · $39 启动包立即解锁全部求购帖 + 赠 5 个人工代投 →"
-                            : "Thread URL locked · Unlock all buyer threads + 5 human DFY submissions ($39) →"}
+                            ? "原帖直达链接已锁定 · $39 自助包解锁 100+ 目录提交入口与验活 →"
+                            : "Thread URL locked · Unlock the 100+ Directory Starter Kit ($39) →"}
                         </button>
                       )}
                     </div>
@@ -526,7 +526,7 @@ export default function DynamicLiveAuditPage() {
             )}
           </Card>
 
-          {/* 清晰 ROI 价值锚点与一键免弹窗直跳收银台（升级 $39 为含 5 个人工代投的高转化冲动包） */}
+          {/* 清晰 ROI 价值锚点与一键免弹窗直跳收银台（$39 自助包 / $299 人工代投） */}
           <Card className="border-primary/40">
             <CardContent className="p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
               <div className="space-y-1.5 max-w-xl">
@@ -535,13 +535,13 @@ export default function DynamicLiveAuditPage() {
                 </Badge>
                 <h3 className="text-lg font-semibold">
                   {isZh
-                    ? `为 ${instantScan.domain} 启动 30 个实测存活 DR 70+ 目录外链分发`
-                    : `Launch ${instantScan.domain} across 30 verified DR 70+ SaaS & AI directories`}
+                    ? `为 ${instantScan.domain} 启动 100+ 实测存活目录外链分发`
+                    : `Launch ${instantScan.domain} across 100+ verified SaaS & AI directories`}
                 </h3>
                 <p className="text-xs text-muted-foreground leading-relaxed">
                   {isZh
-                    ? "选 $39 极速启动包（最受欢迎）：立即解锁全部 30 个直达 Submit URL、英文提交文案包、全部求购原帖 + 额外赠送前 5 个高权目录纯人工代投（48h 截图回执）！或选 $299 全托管代投：由人工包办全部 30 个高权目录三波次提交与 30 天死链补投。"
-                    : "Choose $39 Starter Pack (Best Impulse Value): unlock all 30 verified direct Submit URLs, 1-click Brand Copy Pack, all buyer threads + BONUS human manual submission to your top 5 directories (48h screenshot proof)! Or choose $299 Full DFY Concierge for all 30 directories."}
+                    ? "选 $39 自助加速包：立即解锁全部 100+ 直达 Submit URL、英文物料包与自动 HTTP 200 验活。人工代投仅包含在 $299 全托管方案中。"
+                    : "Choose the $39 Starter Kit: unlock all 100+ direct Submit URLs, Brand Copy Pack, and automated HTTP 200 verification. Manual Done-For-You submissions stay on the $299 Concierge plan."}
                 </p>
                 <div className="pt-1">
                   <Link
@@ -561,7 +561,7 @@ export default function DynamicLiveAuditPage() {
                 >
                   {directPlanLoading === "blitz"
                     ? isZh ? "跳转中..." : "Opening..."
-                    : isZh ? "5 站人工代投+30 站全包 · $39" : "5 DFY + 30-Dir Kit · $39"}
+                    : isZh ? "解锁 100+ 自助包 · $39" : "Unlock 100+ Kit · $39"}
                 </Button>
                 <Button
                   className="min-h-11"
@@ -570,7 +570,7 @@ export default function DynamicLiveAuditPage() {
                 >
                   {directPlanLoading === "dfy"
                     ? isZh ? "跳转中..." : "Opening..."
-                    : isZh ? "30 站全人工代投 · $299" : "Full 30-Dir DFY · $299"}
+                    : isZh ? "全人工代投 · $299" : "Book Concierge · $299"}
                   <IconArrowRight className="size-4" />
                 </Button>
               </div>
@@ -589,11 +589,11 @@ export default function DynamicLiveAuditPage() {
               <DialogTitle className="text-base">
                 {checkoutPlanDialog === "dfy"
                   ? isZh
-                    ? `确认 ${instantScan.domain} 30 站全托管代投 ($299)`
-                    : `Book Full 30-Dir DFY Concierge for ${instantScan.domain} ($299)`
+                    ? `确认 ${instantScan.domain} 全人工代投 ($299)`
+                    : `Book Done-For-You Concierge for ${instantScan.domain} ($299)`
                   : isZh
-                  ? `解锁 ${instantScan.domain} 5 站人工代投 + 30 站启动包 ($39)`
-                  : `Get 5 Manual DFY Submissions + 30-Dir Starter Kit for ${instantScan.domain} ($39)`}
+                  ? `解锁 ${instantScan.domain} 的 100+ 目录自助加速包 ($39)`
+                  : `Unlock the 100+ Directory Starter Kit for ${instantScan.domain} ($39)`}
               </DialogTitle>
             </DialogHeader>
             <form onSubmit={handleConfirmLiveCheckout} className="space-y-4 pt-1">
