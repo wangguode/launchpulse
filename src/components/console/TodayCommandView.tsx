@@ -501,7 +501,7 @@ export default function TodayCommandView({
 
         <Card className="@container/card">
           <CardHeader className="pb-1.5">
-            <CardDescription>{isZh ? "已收录高权重目录" : "Verified Backlinks"}</CardDescription>
+            <CardDescription>{isSample ? (isZh ? "示例已收录目录" : "Sample verified backlinks") : isZh ? "已收录高权重目录" : "Verified Backlinks"}</CardDescription>
             <CardTitle className="text-[28px] font-semibold tracking-tight leading-tight">
               {ledger.dirCounts.live}
               <span className="text-base font-normal text-muted-foreground"> / {ledger.dirCounts.total}</span>
@@ -521,7 +521,7 @@ export default function TodayCommandView({
 
         <Card className="@container/card">
           <CardHeader className="pb-1.5">
-            <CardDescription>{isZh ? "高意向求购信号" : "High-Intent Buyer Leads"}</CardDescription>
+            <CardDescription>{isSample ? (isZh ? "示例求购信号" : "Sample buyer leads") : isZh ? "高意向求购信号" : "High-Intent Buyer Leads"}</CardDescription>
             <CardTitle className="text-[28px] font-semibold tracking-tight leading-tight">
               {ledger.leadCounts.pending}
             </CardTitle>
@@ -545,6 +545,7 @@ export default function TodayCommandView({
       <WaveTelemetryMatrix
         directories={ledger.directories}
         isZh={isZh}
+        sample={isSample}
         onSelectDirectory={onOpenDirectory}
         onSelectWave={() => onGoDirectories()}
       />

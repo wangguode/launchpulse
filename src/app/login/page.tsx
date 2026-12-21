@@ -12,6 +12,7 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { sanitizeNextPath } from "@/lib/safe-next";
 
 /**
  * LaunchPulse V8 光学磨砂极简认证页（/login）
@@ -30,6 +31,7 @@ export default function LoginPage() {
   const [magicNotice, setMagicNotice] = useState("");
   const [error, setError] = useState("");
   const [prefillUrl, setPrefillUrl] = useState("");
+  const [nextPath, setNextPath] = useState("/dashboard");
 
   const handleSendMagicLink = async () => {
     const clean = email.trim().toLowerCase();
@@ -60,15 +62,24 @@ export default function LoginPage() {
     }
   };
 
+  const destinationAfterAuth = (url: string, next: string) => {
+    const safeNext = sanitizeNextPath(next);
+    if (!url) return safeNext;
+    if (!safeNext.startsWith("/dashboard") || safeNext.includes("newUrl=")) return safeNext;
+    return `${safeNext}${safeNext.includes("?") ? "&" : "?"}newUrl=${encodeURIComponent(url)}`;
+  };
+
   useEffect(() => {
     const sp = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
     const u = sp?.get("url")?.trim() || "";
+    const next = sanitizeNextPath(sp?.get("next"));
     if (u) setPrefillUrl(u);
+    setNextPath(next);
     fetch("/api/auth/me")
       .then((r) => r.json())
       .then((d: { authenticated?: boolean }) => {
         if (d.authenticated) {
-          router.replace(u ? `/dashboard?newUrl=${encodeURIComponent(u)}` : "/dashboard");
+          router.replace(destinationAfterAuth(u, next));
         }
       })
       .catch(() => {});
@@ -91,7 +102,7 @@ export default function LoginPage() {
         setError(data.error || (isZh ? "认证失败，请核对邮箱与密码。" : "Authentication failed."));
         return;
       }
-      router.push(prefillUrl ? `/dashboard?newUrl=${encodeURIComponent(prefillUrl)}` : "/dashboard");
+      router.push(destinationAfterAuth(prefillUrl, nextPath));
     } catch {
       setError(isZh ? "网络异常，请重试。" : "Network error.");
     } finally {
@@ -123,7 +134,13 @@ export default function LoginPage() {
               {mode === "register" ? (isZh ? "创建你的增长指挥台" : "Create workspace") : isZh ? "欢迎回到 LaunchPulse" : "Sign in"}
             </CardTitle>
             <CardDescription>
-              {isZh ? "管理 100+ 高权目录排期、求购雷达与美元归因。" : "Manage directory distribution, buyer radar & revenue attribution."}
+              {prefillUrl
+                ? isZh
+                  ? `注册或登录后将用 ${prefillUrl} 创建你的第一个项目，并生成可追踪短链。`
+                  : `After sign-in we will create your first project for ${prefillUrl} and a trackable shortlink.`
+                : isZh
+                  ? "管理 100+ 高权目录排期、求购雷达与美元归因。"
+                  : "Manage directory distribution, buyer radar & revenue attribution."}
             </CardDescription>
           </CardHeader>
 
