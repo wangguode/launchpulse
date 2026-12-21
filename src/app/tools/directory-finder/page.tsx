@@ -5,6 +5,8 @@ import Link from "next/link";
 import { toast } from "sonner";
 import {
   IconArrowRight,
+  IconCheck,
+  IconCopy,
   IconExternalLink,
   IconLock,
   IconSearch,
@@ -38,6 +40,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { channelUrl, parseLandingPage } from "@/lib/channel-links";
 import { formatCategoryLabel, formatSlaLabel } from "@/lib/console-ledger";
 
 const FREE_PREVIEW_LIMIT = 18;
@@ -72,6 +75,8 @@ export default function DirectoryFinderToolPage() {
   const [workEmail, setWorkEmail] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [quickUnlocking, setQuickUnlocking] = useState(false);
+  const [preparedDirectoryId, setPreparedDirectoryId] = useState(DISTRIBUTION_DIRECTORIES[0]?.id || "");
+  const [copiedUrl, setCopiedUrl] = useState("");
 
   const handleDirectBlitzUnlock = async () => {
     setQuickUnlocking(true);
@@ -143,6 +148,36 @@ export default function DirectoryFinderToolPage() {
       return `${d.name} ${d.url} ${d.category}`.toLowerCase().includes(q);
     });
   }, [query, category, onlyDofollow, minDr]);
+
+  const preparedDirectory = useMemo(
+    () => {
+      const visible = isUnlocked ? filtered : filtered.slice(0, FREE_PREVIEW_LIMIT);
+      return visible.find((directory) => directory.id === preparedDirectoryId) ?? visible[0] ?? null;
+    },
+    [filtered, preparedDirectoryId, isUnlocked]
+  );
+  const preparedTrackingUrl = preparedDirectory ? channelUrl(targetUrl, "directory", preparedDirectory.id) : "";
+  const copiedPreparedLink = Boolean(copiedUrl) && copiedUrl === preparedTrackingUrl;
+  const preparedUrlIsValid = Boolean(parseLandingPage(targetUrl));
+
+  const handleCopyPreparedLink = async () => {
+    if (!preparedTrackingUrl) {
+      toast.error(
+        isZh
+          ? "先填写以 https:// 开头的官网地址，才能生成目录追踪直链"
+          : "Enter an HTTPS landing page first to generate a tracked directory URL"
+      );
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(preparedTrackingUrl);
+      setCopiedUrl(preparedTrackingUrl);
+      window.setTimeout(() => setCopiedUrl((url) => url === preparedTrackingUrl ? "" : url), 1600);
+      toast.success(isZh ? "目录追踪直链已复制" : "Tracked directory URL copied");
+    } catch {
+      toast.error(isZh ? "复制失败，请手动选择链接" : "Copy failed — select the URL manually");
+    }
+  };
 
   const dofollowTotal = DISTRIBUTION_DIRECTORIES.filter((d) => d.linkType === "dofollow").length;
 
@@ -348,6 +383,70 @@ export default function DirectoryFinderToolPage() {
           </CardHeader>
 
           <CardContent className="p-0">
+            <div className="mx-4 mb-4 rounded-xl border border-primary/25 bg-primary/[0.04] p-4 sm:mx-5 sm:p-5">
+              <div className="flex flex-col gap-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="info">{isZh ? "目录追踪" : "Directory tracking"}</Badge>
+                  <span className="text-xs text-muted-foreground">
+                    {isZh ? "从下表选择目录" : "Choose a directory below"}
+                  </span>
+                </div>
+                <p className="text-sm font-semibold">
+                  {isZh ? "填一次官网，复制当前目录专属直链，再打开提交页" : "Enter your site once, copy the directory URL, then open its submit page"}
+                </p>
+              </div>
+
+              <div className="mt-4 grid gap-3 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_auto] lg:items-end">
+                <div className="space-y-1.5">
+                  <Label htmlFor="directory-action-url">{isZh ? "你的落地页地址" : "Your landing page"}</Label>
+                  <Input
+                    id="directory-action-url"
+                    type="url"
+                    value={targetUrl}
+                    onChange={(event) => setTargetUrl(event.target.value)}
+                    placeholder="https://your-saas.com"
+                    className="font-mono text-xs"
+                    aria-invalid={Boolean(targetUrl) && !preparedUrlIsValid}
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    {isZh ? "仅生成浏览器可复制的 UTM 直链，不会发送或提交任何内容。" : "Generates a copyable UTM URL only; nothing is sent or submitted."}
+                  </p>
+                </div>
+
+                <div className="min-w-0 rounded-lg border bg-background/45 px-3 py-2.5">
+                  <p className="text-[11px] text-muted-foreground">{isZh ? "所选目录" : "Selected directory"}</p>
+                  <div className="mt-1.5 flex min-w-0 items-center gap-2">
+                    {preparedDirectory && <DomainFavicon name={preparedDirectory.name} url={preparedDirectory.url} size="sm" />}
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium">{preparedDirectory?.name || (isZh ? "先筛选一个目录" : "Choose a directory")}</p>
+                      {preparedDirectory && <p className="truncate text-[11px] text-muted-foreground">DR {preparedDirectory.dr} · {preparedDirectory.monthlyTraffic}</p>}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2 lg:justify-end">
+                  <Button type="button" variant="secondary" onClick={() => void handleCopyPreparedLink()} disabled={!preparedDirectory}>
+                    {copiedPreparedLink ? <IconCheck /> : <IconCopy />}
+                    {copiedPreparedLink ? (isZh ? "已复制" : "Copied") : isZh ? "复制追踪直链" : "Copy tracked URL"}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={!preparedDirectory}
+                    onClick={() => preparedDirectory && window.open(preparedDirectory.submitUrl, "_blank", "noopener,noreferrer")}
+                  >
+                    {isZh ? "打开提交页" : "Open submit page"}
+                    <IconExternalLink />
+                  </Button>
+                </div>
+              </div>
+              {preparedDirectory && preparedTrackingUrl && (
+                <p className="mt-3 truncate rounded-md bg-background/55 px-2.5 py-2 font-mono text-[11px] text-muted-foreground" title={preparedTrackingUrl}>
+                  {preparedTrackingUrl}
+                </p>
+              )}
+            </div>
+
             <Table>
               <TableHeader>
                 <TableRow>
@@ -414,15 +513,26 @@ export default function DirectoryFinderToolPage() {
                       </TableCell>
                       <TableCell className="text-right">
                         {rowUnlocked ? (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="h-7 px-2 text-xs"
-                            render={<a href={d.submitUrl} target="_blank" rel="noopener noreferrer" />}
-                          >
-                            {isZh ? "提交页" : "Submit"}
-                            <IconExternalLink className="size-3.5" />
-                          </Button>
+                          <div className="flex flex-col items-end gap-1">
+                            <Button
+                              variant={preparedDirectory?.id === d.id ? "secondary" : "ghost"}
+                              size="sm"
+                              className="h-7 px-2 text-xs"
+                              onClick={() => setPreparedDirectoryId(d.id)}
+                            >
+                              {preparedDirectory?.id === d.id ? <IconCheck className="size-3.5" /> : <IconCopy className="size-3.5" />}
+                              {preparedDirectory?.id === d.id ? (isZh ? "已准备" : "Ready") : isZh ? "准备链接" : "Prepare"}
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="h-7 px-2 text-xs"
+                              render={<a href={d.submitUrl} target="_blank" rel="noopener noreferrer" />}
+                            >
+                              {isZh ? "提交页" : "Submit"}
+                              <IconExternalLink className="size-3.5" />
+                            </Button>
+                          </div>
                         ) : (
                           <Button
                             variant="outline"
