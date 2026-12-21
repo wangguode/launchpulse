@@ -2669,12 +2669,169 @@ async function handleAdminOverview(request: Request, env: Env): Promise<Response
   });
 }
 
+/**
+ * 只读搜索收录检查（每晚 21:00 日报调用；也可经 ADMIN 鉴权的 GET /api/admin/indexing-check 手动查看）
+ * 说明：没有 Search Console / Bing Webmaster 凭据时，无法确认“已被收录”。这里只报告可验证的信号：
+ *  - robots.txt / sitemap.xml 可达性、sitemap URL 数与最新 lastmod、抽样页 HTTP 状态 / noindex / canonical
+ *  - D1 d_funnel_events 中 7 天内自报爬虫 UA 访问（未做反向 DNS 验证）与来自搜索引擎 referrer 的浏览器访问
+ */
+type IndexingSiteReport = {
+  site: string;
+  robotsStatus: number;
+  robotsHasSitemap: boolean;
+  robotsBlocksAll: boolean;
+  sitemapStatus: number;
+  sitemapUrlCount: number;
+  sitemapLatestLastmod: string;
+  samples: Array<{ url: string; status: number; noindex: boolean; hasCanonical: boolean; hasJsonLd: boolean }>;
+};
+
+function analyzeRobots(text: string): { hasSitemap: boolean; blocksAll: boolean } {
+  const lines = text.split(/\r?\n/).map((l) => l.trim());
+  let inStar = false;
+  let blocksAll = false;
+  for (const l of lines) {
+    const m = l.match(/^user-agent:\s*(.+)$/i);
+    if (m) {
+      inStar = m[1].trim() === "*";
+      continue;
+    }
+    if (inStar && /^disallow:\s*\/\s*$/i.test(l)) blocksAll = true;
+  }
+  return { hasSitemap: /^sitemap:\s*https?:\/\//im.test(text), blocksAll };
+}
+
+function analyzeSitemap(xml: string): { locs: string[]; latest: string } {
+  const locs = Array.from(xml.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/gi)).map((m) => m[1]);
+  const mods = Array.from(xml.matchAll(/<lastmod>\s*([^<\s]+)\s*<\/lastmod>/gi))
+    .map((m) => m[1])
+    .sort();
+  return { locs, latest: mods.length ? mods[mods.length - 1] : "" };
+}
+
+async function checkSiteIndexability(
+  site: string,
+  get: (url: string) => Promise<{ ok: boolean; status: number; headers: Headers; text: string }>,
+  samplePicker: (locs: string[]) => string[]
+): Promise<IndexingSiteReport> {
+  const [robotsRes, sitemapRes] = await Promise.all([get(`${site}/robots.txt`), get(`${site}/sitemap.xml`)]);
+  const robots = analyzeRobots(robotsRes.text || "");
+  const sm = sitemapRes.ok ? analyzeSitemap(sitemapRes.text || "") : { locs: [] as string[], latest: "" };
+  const samples: IndexingSiteReport["samples"] = [];
+  for (const u of samplePicker(sm.locs)) {
+    const r = await get(u);
+    const html = r.text || "";
+    samples.push({
+      url: u,
+      status: r.status,
+      noindex:
+        /<meta[^>]+name=["']robots["'][^>]+noindex/i.test(html) || /noindex/i.test(r.headers.get("x-robots-tag") || ""),
+      hasCanonical: /<link[^>]+rel=["']canonical["']/i.test(html),
+      hasJsonLd: /application\/ld\+json/i.test(html),
+    });
+  }
+  return {
+    site,
+    robotsStatus: robotsRes.status,
+    robotsHasSitemap: robots.hasSitemap,
+    robotsBlocksAll: robots.blocksAll,
+    sitemapStatus: sitemapRes.status,
+    sitemapUrlCount: sm.locs.length,
+    sitemapLatestLastmod: sm.latest,
+    samples,
+  };
+}
+
+async function runIndexingCheck(env: Env): Promise<{ lines: string[]; data: Record<string, unknown> }> {
+  const reliefOrigin = "https://relief.statementflow.win";
+  const pulseOrigin = "https://pulse.statementflow.win";
+  const reliefGet = (u: string) => safeGet(u, 7000);
+  // LaunchPulse 自身走静态资源绑定读取，避免 Worker 回源请求自己的自定义域
+  const pulseGet = async (u: string) => {
+    try {
+      const res = await env.ASSETS.fetch(new Request(u));
+      return { ok: res.ok, status: res.status, headers: res.headers, text: res.ok ? await res.text() : "" };
+    } catch {
+      return { ok: false, status: 0, headers: new Headers(), text: "" };
+    }
+  };
+
+  const [relief, pulse] = await Promise.all([
+    checkSiteIndexability(reliefOrigin, reliefGet, (locs) => [
+      ...locs.filter((l) => l.includes("/state/")).slice(0, 1),
+      ...locs.filter((l) => l.includes("/guides/")).slice(0, 1),
+    ]).catch(() => null),
+    checkSiteIndexability(pulseOrigin, pulseGet, () => []).catch(() => null),
+  ]);
+
+  type Row = { k: string; cnt: number };
+  const q = async (sql: string): Promise<Row[]> => {
+    if (!env.DB) return [];
+    try {
+      const r = await env.DB.prepare(sql).all<Row>();
+      return (r.results || []) as Row[];
+    } catch {
+      return [];
+    }
+  };
+  const SEARCH_REF = `(referrer LIKE '%google.%' OR referrer LIKE '%bing.com%' OR referrer LIKE '%duckduckgo.com%' OR referrer LIKE '%search.yahoo.%' OR referrer LIKE '%ecosia.org%' OR referrer LIKE '%yandex.%' OR referrer LIKE '%search.brave.com%')`;
+  const [uaRows, searchRefRows, refRows, utmRows, checkoutRows] = await Promise.all([
+    q(`SELECT COALESCE(NULLIF(ua_class, ''), 'untracked') AS k, COUNT(*) AS cnt FROM d_funnel_events WHERE created_at >= datetime('now', '-7 days') AND event IN ('home_view','state_view','guide_view') GROUP BY k ORDER BY cnt DESC`),
+    q(`SELECT 'search' AS k, COUNT(*) AS cnt FROM d_funnel_events WHERE created_at >= datetime('now', '-7 days') AND ua_class = 'browser' AND ${SEARCH_REF}`),
+    q(`SELECT referrer AS k, COUNT(*) AS cnt FROM d_funnel_events WHERE created_at >= datetime('now', '-7 days') AND ua_class = 'browser' AND referrer NOT IN ('', '(internal)') GROUP BY referrer ORDER BY cnt DESC LIMIT 5`),
+    q(`SELECT utm_source || '/' || utm_medium AS k, COUNT(*) AS cnt FROM d_funnel_events WHERE created_at >= datetime('now', '-7 days') AND utm_source <> '' GROUP BY k ORDER BY cnt DESC LIMIT 5`),
+    q(`SELECT CASE WHEN utm_source <> '' THEN utm_source WHEN referrer NOT IN ('', '(internal)') THEN referrer ELSE '(direct/unknown)' END AS k, COUNT(*) AS cnt FROM d_funnel_events WHERE created_at >= datetime('now', '-7 days') AND event = 'diy_checkout_init' GROUP BY k ORDER BY cnt DESC LIMIT 5`),
+  ]);
+
+  const fmtRows = (rows: Row[]) => (rows.length ? rows.map((r) => `${r.k}: ${Number(r.cnt || 0)}`).join(" | ") : "none");
+  const siteLines = (r: IndexingSiteReport | null, label: string): string[] => {
+    if (!r) return [`   • ${label}: check failed (network error)`];
+    const out = [
+      `   • ${label}: robots.txt HTTP ${r.robotsStatus}${r.robotsHasSitemap ? " (Sitemap line ✓)" : " (no Sitemap line)"}${
+        r.robotsBlocksAll ? " ⚠ Disallow: / for *" : ""
+      } | sitemap.xml HTTP ${r.sitemapStatus}, ${r.sitemapUrlCount} URLs${r.sitemapLatestLastmod ? `, latest lastmod ${r.sitemapLatestLastmod}` : ", no lastmod"}`,
+    ];
+    for (const s of r.samples) {
+      out.push(
+        `     – sample ${s.url.replace(r.site, "")}: HTTP ${s.status}${s.noindex ? " ⚠ noindex" : ", indexable"}${s.hasCanonical ? ", canonical ✓" : ", no canonical"}${
+          s.hasJsonLd ? ", JSON-LD ✓" : ""
+        }`
+      );
+    }
+    return out;
+  };
+
+  const lines = [
+    ...siteLines(relief, "Relief (relief.statementflow.win)"),
+    ...siteLines(pulse, "LaunchPulse (pulse.statementflow.win)"),
+    `   • Relief page views 7d by UA class (self-reported UA, not verified): ${fmtRows(uaRows)}`,
+    `   • Relief browser visits from search-engine referrers 7d: ${Number(searchRefRows[0]?.cnt || 0)} (proof a page was shown in search; 0 does not prove "not indexed")`,
+    `   • Top external referrers 7d: ${fmtRows(refRows)}`,
+    `   • UTM sources 7d: ${fmtRows(utmRows)}`,
+    `   • $19 checkout inits 7d by channel: ${fmtRows(checkoutRows)}`,
+    `   • Note: no Search Console / Bing Webmaster credentials are connected, so index coverage itself is NOT verified here. Attribution columns exist since 2026-12-10.`,
+  ];
+  return {
+    lines,
+    data: { relief, pulse, uaRows, searchReferred7d: Number(searchRefRows[0]?.cnt || 0), refRows, utmRows, checkoutRows },
+  };
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
 
     if (url.pathname === "/api/health" && request.method === "GET") {
       return jsonResponse({ ok: true, service: "launchpulse" });
+    }
+
+    // 只读搜索收录检查（受 ADMIN_API_KEY 保护，与每晚日报同一逻辑）
+    if (url.pathname === "/api/admin/indexing-check" && request.method === "GET") {
+      if (!(await isAdminAuthorized(request, env))) {
+        return jsonResponse({ error: "Unauthorized" }, 401);
+      }
+      const report = await runIndexingCheck(env);
+      return jsonResponse({ ok: true, ...report });
     }
 
     // 内部共享发信队列刷新端点（仅消费 D1 已入库的 email_outbox 待发记录，外部无法伪造收件人与正文）
@@ -3843,6 +4000,19 @@ export default {
       // ignore
     }
 
+    // 3b. 只读搜索收录检查（失败不影响日报发送）
+    let indexingLines: string[] = [`   • Indexing check failed to run this time.`];
+    try {
+      indexingLines = (
+        await Promise.race([
+          runIndexingCheck(env),
+          new Promise<never>((_, reject) => setTimeout(() => reject(new Error("indexing check timeout")), 25000)),
+        ])
+      ).lines;
+    } catch {
+      // ignore
+    }
+
     // 4. 每日四系统（A1+A2+B+D）统一全自动 CEO 经营日报（含当日自动捕获的 Show HN 新站与 Plan D $10k+ CPL 线索）
     try {
       const [lp24h, sf24h, hc24h, clicks24h, sfEvents24h, hcEvents24h, dLeads24h, dEvents24h] = await Promise.all([
@@ -3911,7 +4081,10 @@ export default {
           `2. Backlink Health Patrol:`,
           `   • Checked: ${backlinkSummary.checked} | Live HTTP 200: ${backlinkSummary.verifiedLive} | Dofollow: ${backlinkSummary.dofollowCount}`,
           ``,
-          `3. Auto-Harvested Show HN Founder Leads (Today: ${hnHarvest.scanned} scanned, ${hnHarvest.withEmail} with email, ${autoOutreachSent} auto-emailed via hello@mail.statementflow.win):`,
+          `3. Search Indexing Check (read-only, credential-free signals):`,
+          ...indexingLines,
+          ``,
+          `4. Auto-Harvested Show HN Founder Leads (Today: ${hnHarvest.scanned} scanned, ${hnHarvest.withEmail} with email, ${autoOutreachSent} auto-emailed via hello@mail.statementflow.win):`,
           ...(hnLeadLines.length > 0 ? hnLeadLines : [`   • No new un-scanned Show HN domains in this window.`]),
           ``,
           `Admin Console: https://pulse.statementflow.win/admin`,
