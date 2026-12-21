@@ -974,7 +974,7 @@ export default function DashboardPage() {
           isSampleMode ? (
             <div className="flex items-center gap-1.5">
               <Badge variant="info" className="hidden md:inline-flex">
-                {isZh ? "体验数据" : "Sandbox"}
+                {isZh ? "示例数据" : "Sample"}
               </Badge>
               <Button size="sm" className="h-8" render={<Link href="/login" />}>
                 <span className="sm:hidden">{isZh ? "登录" : "Sign In"}</span>

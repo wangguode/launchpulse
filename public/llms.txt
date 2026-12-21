@@ -1,21 +1,24 @@
 # LaunchPulse
 
-> Global SaaS directory distribution, 24/7 multi-source buyer intent radar, and verifiable Cloudflare Edge revenue attribution for indie founders and lean B2B teams.
+> Post-launch workspace for indie founders and lean B2B teams: 100+ directory distribution, buyer-intent radar, tagged channel links, and verifiable Cloudflare Edge attribution.
 
 ## Core Capabilities
-- **100+ Curated High-DR Directories**: Staggered 3-wave anti-sandbox submission pacing across verified software, AI, and developer directories with automated HTTP 200 and `dofollow` backlink checks.
-- **24/7 Buyer Intent Radar**: Monitors Reddit, Hacker News, GitHub, and DEV.to for high-intent buying and competitor-alternative threads with a Zero-Link Safe Reply Studio.
-- **Verifiable Edge Revenue Attribution**: Sub-10ms `/r/<code>` edge shortlinks and a 1-line conversion pixel (`window.lpConvert`) reconciling clicks, signups, and paid orders into shareable public growth reports.
+- **100+ Curated Directories**: Staggered 3-wave submission pacing across verified software, AI, and developer directories with automated HTTP 200 and `dofollow` backlink checks.
+- **Buyer Intent Radar**: Surfaces Hacker News, Reddit, GitHub, and related buying or alternative threads, with a Zero-Link Safe Reply Studio.
+- **Channel Links & Edge Attribution**: Free UTM builder for tagged landing-page URLs, plus `/r/<code>` shortlinks and a 1-line conversion pixel (`window.lpConvert`) that record clicks inside LaunchPulse. Direct UTM links do not create LaunchPulse click records.
 
 ## Key Pages & Free Tools
 - Homepage: https://pulse.statementflow.win/
-- Interactive Growth Console Sandbox: https://pulse.statementflow.win/dashboard?sample=1
-- Verifiable Public Growth Report Demo: https://pulse.statementflow.win/report/demo-acmeflow
+- Interactive Growth Console Sandbox (sample data): https://pulse.statementflow.win/dashboard?sample=1
+- Sample Public Growth Report: https://pulse.statementflow.win/report/demo-acmeflow
+- Channel Link Builder: https://pulse.statementflow.win/tools/channel-links
 - 12-Point AEO & AI Crawler Checker: https://pulse.statementflow.win/tools/aeo-checker
 - /llms.txt Manifest Generator: https://pulse.statementflow.win/tools/llms-txt-generator
-- 100+ High-DR SaaS Directory Finder: https://pulse.statementflow.win/tools/directory-finder
+- 100+ SaaS Directory Finder: https://pulse.statementflow.win/tools/directory-finder
 
 ## Pricing
 - Launch Starter: $39 one-time self-serve kit (All 100+ verified direct Submit URLs + 1-click Brand Copy Pack + automated HTTP 200 backlink verifier + edge attribution shortlinks). Manual Done-For-You submissions are not included.
-- Growth Command Pro: $29/month (All 100+ directories paced over 3 waves + unlimited 24/7 Buyer Radar + Zero-Link Safe Reply Studio + verifiable public report)
+- Growth Command Pro: $29/month (All 100+ directories paced over 3 waves + Buyer Radar + Zero-Link Safe Reply Studio + verifiable public report)
 - Done-For-You Concierge: $299 one-time (Human Brand Kit polish + manual submission across 70+ free high-DR directories + ready pack for 30+ gated sites + 30-day replacement guarantee)
+
+Sample console and report figures are illustrative, not customer results.

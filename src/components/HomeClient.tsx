@@ -486,6 +486,9 @@ export default function HomeClient({ sampleAudits }: { sampleAudits: StartupAudi
             <a href="#pricing" className="hover:text-foreground transition-colors">
               {isZh ? "透明定价" : "Pricing"}
             </a>
+            <Link href="/tools/channel-links" className="hover:text-foreground transition-colors">
+              {isZh ? "渠道链接" : "Channel links"}
+            </Link>
             <Link href="/tools/aeo-checker" className="hover:text-foreground transition-colors">
               {isZh ? "免费体检" : "Free Audit"}
             </Link>
@@ -512,28 +515,28 @@ export default function HomeClient({ sampleAudits }: { sampleAudits: StartupAudi
           <div className="mx-auto max-w-4xl text-center space-y-6">
             <div className="inline-flex items-center gap-2 lp-frost-pill rounded-full px-3.5 py-1 text-xs font-medium text-muted-foreground">
               <span className="size-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
-              <span>{isZh ? "100 高权目录三波次分发 · 社区求购雷达 · Stripe 边缘美元归因" : "100 Curated Directories · Buyer Radar · Verifiable Revenue Attribution"}</span>
+              <span>{isZh ? "目录分发 · 买家雷达 · 渠道短链归因" : "Directory distribution · Buyer radar · Channel-link attribution"}</span>
             </div>
 
             <h1 className="lp-display text-[29px] font-semibold tracking-[-0.035em] sm:text-6xl lg:text-[64px] leading-[1.12] sm:leading-[1.08]">
               {isZh ? (
                 <>
-                  把海外外链分发，
+                  把目录分发和渠道链接，
                   <br />
-                  变成可核验的美元回款
+                  变成可核验的增长回款
                 </>
               ) : (
                 <>
-                  Turn global directories
+                  Distribute, listen, and
                   <br />
-                  into verifiable revenue.
+                  attribute every launch channel.
                 </>
               )}
             </h1>
             <p className="mx-auto max-w-2xl text-[15.5px] sm:text-[16.5px] text-muted-foreground leading-relaxed">
               {isZh
-                ? "一次录入品牌资料，按三波次自然节奏投递 100+ 海外高权重目录，全天候捕捉 Reddit 与 Hacker News 买家求购信号，并将每笔美元收款精确归因到具体渠道。"
-                : "Calibrate your Brand Kit once to pace 100+ high-DR directory submissions, capture live Reddit & HN buying threads, and reconcile every dollar of revenue."}
+                ? "一次录入品牌资料，按三波次投递 100+ 目录，捕捉买家求购信号，并用带 UTM 的渠道链接与 /r/ 追踪短链把点击和收款对回具体渠道。首页预览数字均为示例数据。"
+                : "Calibrate your Brand Kit once, pace 100+ directory submissions, capture buyer-intent threads, and attribute tagged channel URLs plus /r/ shortlinks back to revenue. Homepage preview figures are sample data."}
             </p>
 
             {/* 免费诊断磨砂胶囊输入舱 */}
@@ -679,13 +682,13 @@ export default function HomeClient({ sampleAudits }: { sampleAudits: StartupAudi
 
           {/* 嵌入式光学磨砂指挥台实景舞台（含 100 目录三波次遥测矩阵） */}
           <div className="space-y-4" data-ui="hero-console">
-            <WaveTelemetryMatrix directories={SAMPLE_LEDGER.directories} unlockedIds={sampleUnlockedIds} isZh={isZh} />
+            <WaveTelemetryMatrix directories={SAMPLE_LEDGER.directories} unlockedIds={sampleUnlockedIds} isZh={isZh} sample />
 
             <Card className="overflow-hidden">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-[var(--frost-well)] px-5 py-3 text-[13px]">
                 <div className="flex items-center gap-2.5 font-medium">
                   <span className="size-2 rounded-full bg-emerald-500 animate-pulse" />
-                  <span>{isZh ? "LaunchPulse 控制台交互沙盒预览（示例归因账本 Schema）" : "Interactive Console Sandbox · Sample Attribution Ledger Preview"}</span>
+                  <span>{isZh ? "LaunchPulse 控制台交互沙盒预览 · 示例数据" : "Interactive Console Sandbox · Sample data"}</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <Button variant="outline" size="sm" className="h-7 text-xs" render={<Link href="/tools/directory-finder" />}>
@@ -704,10 +707,11 @@ export default function HomeClient({ sampleAudits }: { sampleAudits: StartupAudi
                 <div className="p-5 space-y-3">
                   <div className="flex items-baseline justify-between">
                     <div>
-                      <p className="text-[13px] text-muted-foreground">{isZh ? "Stripe 归因净收入 (30天)" : "Attributed Revenue (30d)"}</p>
+                      <p className="text-[13px] text-muted-foreground">{isZh ? "示例归因净收入 (30天)" : "Sample attributed revenue (30d)"}</p>
                       <p className="text-[28px] font-semibold tabular-nums mt-0.5">
                         ${SAMPLE_LEDGER.revenue.totalUsd.toLocaleString()}
                       </p>
+                      <p className="text-[11px] text-muted-foreground">{isZh ? "示例数据，非真实业绩" : "Sample figures, not customer results"}</p>
                     </div>
                     <Badge variant="success" className="tabular-nums">
                       <IconTrendingUp className="size-3" />
@@ -730,6 +734,7 @@ export default function HomeClient({ sampleAudits }: { sampleAudits: StartupAudi
                     </AreaChart>
                   </ChartContainer>
                   <p className="text-[13px] text-muted-foreground tabular-nums">
+                    {isZh ? "示例 " : "Sample "}
                     {SAMPLE_LEDGER.revenue.funnel.clicks.toLocaleString()} {isZh ? "点击" : "clicks"} →{" "}
                     {SAMPLE_LEDGER.revenue.funnel.signups} {isZh ? "注册" : "signups"} →{" "}
                     {SAMPLE_LEDGER.revenue.funnel.paid} {isZh ? "笔付费" : "paid"}
@@ -768,8 +773,9 @@ export default function HomeClient({ sampleAudits }: { sampleAudits: StartupAudi
                 {/* 栏 3：权威目录验活回执 */}
                 <div className="p-5 space-y-3">
                   <div className="flex items-center justify-between text-[13px] tabular-nums">
-                    <span className="font-medium">{isZh ? "权威目录收录回执" : "Verified Directories"}</span>
+                    <span className="font-medium">{isZh ? "示例目录收录回执" : "Sample directory receipts"}</span>
                     <span className="text-muted-foreground">
+                      {isZh ? "示例 " : "Sample "}
                       {SAMPLE_LEDGER.dirCounts.live}/{SAMPLE_LEDGER.dirCounts.total}
                     </span>
                   </div>
@@ -803,7 +809,7 @@ export default function HomeClient({ sampleAudits }: { sampleAudits: StartupAudi
             {isZh ? "把冷启动最耗时间的 3 件事，收进标准控制台。" : "Three launch workflows in one standard console."}
           </h2>
           <p className="text-sm text-muted-foreground">
-            {isZh ? "直接切换下方标签体验真实交互组件与对账账本。" : "Switch tabs below to test each module live."}
+            {isZh ? "目录分发、买家雷达和渠道归因共用同一套工作台。下方预览均为示例数据。" : "Directory pacing, buyer radar, and channel attribution share one workspace. Preview figures below are sample data."}
           </p>
         </div>
 
@@ -893,7 +899,7 @@ export default function HomeClient({ sampleAudits }: { sampleAudits: StartupAudi
             <Card>
               <CardHeader>
                 <CardTitle className="text-base">{isZh ? "每条渠道严格对账到美元" : "Dollar-Reconciled Channel Ledger"}</CardTitle>
-                <CardDescription>{isZh ? "总营收 $2,088 = $1,102 + $725 + $261" : "$2,088 = $1,102 + $725 + $261"}</CardDescription>
+                <CardDescription>{isZh ? "示例数据：总营收 $2,088 = $1,102 + $725 + $261" : "Sample data: $2,088 = $1,102 + $725 + $261"}</CardDescription>
                 <CardAction>
                   <Button variant="outline" size="sm" render={<Link href="/report?id=demo-acmeflow" />}>
                     {isZh ? "预览公开战报" : "Public Report"}
@@ -1085,8 +1091,8 @@ export default function HomeClient({ sampleAudits }: { sampleAudits: StartupAudi
             </h2>
             <p className="text-sm text-muted-foreground">
               {isZh
-                ? "手工逐站注册提交 100 个海外目录耗时约 25 小时（按工程师时薪折合 $2,000+）。无年付绑定，全部外链支持 HTTP 200 验活。"
-                : "Manual submission across 100+ SaaS directories takes ~25 founder hours ($2,000+ opportunity cost). Every plan includes Creem VAT invoicing & 14-day guarantee."}
+                ? "手工逐站注册提交 100+ 海外目录通常要占用多个工作日。无年付绑定，全部外链支持 HTTP 200 验活。"
+                : "Manual submission across 100+ SaaS directories typically takes several founder workdays. Every plan includes Creem VAT invoicing and a 14-day guarantee."}
             </p>
           </div>
           <Badge variant="outline" className="w-fit py-1 px-3 text-xs">

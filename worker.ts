@@ -2763,7 +2763,12 @@ async function runIndexingCheck(env: Env): Promise<{ lines: string[]; data: Reco
       ...locs.filter((l) => l.includes("/state/")).slice(0, 1),
       ...locs.filter((l) => l.includes("/guides/")).slice(0, 1),
     ]).catch(() => null),
-    checkSiteIndexability(pulseOrigin, pulseGet, () => []).catch(() => null),
+    checkSiteIndexability(pulseOrigin, pulseGet, () => [
+      `${pulseOrigin}/`,
+      `${pulseOrigin}/tools/directory-finder`,
+      `${pulseOrigin}/tools/channel-links`,
+      `${pulseOrigin}/tools/aeo-checker`,
+    ]).catch(() => null),
   ]);
 
   type Row = { k: string; cnt: number };

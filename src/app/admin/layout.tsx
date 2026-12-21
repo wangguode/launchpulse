@@ -1,0 +1,12 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "Admin | LaunchPulse",
+  description: "Private LaunchPulse operations console.",
+  alternates: { canonical: "/admin" },
+  robots: { index: false, follow: false },
+};
+
+export default function AdminLayout({ children }: { children: React.ReactNode }) {
+  return children;
+}
