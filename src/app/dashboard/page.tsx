@@ -62,6 +62,8 @@ import {
   type RadarLeadRecord,
   type ReconciledDirectoryRow,
 } from "@/lib/console-ledger";
+import { parseLandingPage } from "@/lib/channel-links";
+import { loginHref } from "@/lib/safe-next";
 
 type CoreView = "today" | "directories" | "inbox" | "analytics" | "brandkit" | "settings";
 
@@ -82,6 +84,10 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [isSampleMode, setIsSampleMode] = useState(false);
+  const [sampleProductUrl, setSampleProductUrl] = useState("");
+  const [sampleUrlError, setSampleUrlError] = useState("");
+  const [signedInDuringSample, setSignedInDuringSample] = useState(false);
+  const pendingBootstrapUrl = useRef("");
   const [selectedCampaignId, setSelectedCampaignId] = useState<number>(0);
 
   const [cmdOpen, setCmdOpen] = useState(false);
@@ -173,8 +179,8 @@ export default function DashboardPage() {
       const checkoutId = (sp.get("checkout_id") || sp.get("checkoutId") || "").trim();
       const incomingUrl = (sp.get("newUrl") || "").trim();
       if (incomingUrl) {
+        pendingBootstrapUrl.current = incomingUrl;
         setProjUrl(incomingUrl);
-        setNewProjectOpen(true);
         sp.delete("newUrl");
         const cleanQs = sp.toString();
         window.history.replaceState({}, "", cleanQs ? `${window.location.pathname}?${cleanQs}` : window.location.pathname);
@@ -184,6 +190,12 @@ export default function DashboardPage() {
         setData(buildSampleOverview());
         setSelectedCampaignId(1);
         setLoading(false);
+        void fetch("/api/auth/me")
+          .then((r) => r.json())
+          .then((d: { authenticated?: boolean }) => {
+            if (d.authenticated) setSignedInDuringSample(true);
+          })
+          .catch(() => {});
         return;
       }
       if (checkoutId) {
@@ -367,6 +379,20 @@ export default function DashboardPage() {
     if (json.campaign?.id) syncUrlParams("today", json.campaign.id);
     return true;
   };
+
+  useEffect(() => {
+    const pending = pendingBootstrapUrl.current;
+    if (!pending || isSampleMode || loading || !data) return;
+    pendingBootstrapUrl.current = "";
+    void createProjectCore({ url: pending }).then((ok) => {
+      if (!ok) {
+        setProjUrl(pending);
+        setNewProjectOpen(true);
+      }
+    });
+    // createProjectCore is recreated each render; bootstrap once from the carried URL.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, isSampleMode, loading]);
 
   const handleAutofillNewProject = async () => {
     const raw = projUrl.trim();
@@ -974,9 +1000,9 @@ export default function DashboardPage() {
           isSampleMode ? (
             <div className="flex items-center gap-1.5">
               <Badge variant="info" className="hidden md:inline-flex">
-                {isZh ? "体验数据" : "Sandbox"}
+                {isZh ? "示例数据" : "Sample"}
               </Badge>
-              <Button size="sm" className="h-8" render={<Link href="/login" />}>
+              <Button size="sm" className="h-8" render={<Link href={loginHref({ next: "/dashboard" })} />}>
                 <span className="sm:hidden">{isZh ? "登录" : "Sign In"}</span>
                 <span className="hidden sm:inline">{isZh ? "登录真实项目" : "Sign In"}</span>
               </Button>
@@ -1063,6 +1089,57 @@ export default function DashboardPage() {
           </SidebarMenu>
         }
       >
+        {isSampleMode && (
+          <div className="mx-4 mt-4 rounded-2xl border border-border/70 bg-[var(--frost-well)] px-4 py-3 md:mx-6">
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+              <div className="space-y-1">
+                <p className="text-sm font-medium">
+                  {isZh ? "用你的产品网址替换样本" : "Replace sample with your own product URL"}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {isZh
+                    ? "当前数字均为示例数据。登录后会自动创建项目并生成第一条 /r/ 追踪短链。"
+                    : "These figures are sample data. After sign-in we create your first project and a trackable /r/ shortlink."}
+                </p>
+              </div>
+              {signedInDuringSample ? (
+                <Button size="sm" render={<Link href="/dashboard" />}>
+                  {isZh ? "回到我的项目" : "Back to my projects"}
+                </Button>
+              ) : (
+                <form
+                  className="flex w-full flex-col gap-2 sm:flex-row lg:max-w-xl"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const raw = sampleProductUrl.trim();
+                    const parsed = parseLandingPage(/^https:\/\//i.test(raw) ? raw : `https://${raw}`);
+                    if (!parsed) {
+                      setSampleUrlError(isZh ? "请输入公开 HTTPS 产品网址" : "Enter a public HTTPS product URL");
+                      return;
+                    }
+                    const next = `/dashboard?newUrl=${encodeURIComponent(parsed.origin)}`;
+                    window.location.href = loginHref({ next, url: parsed.origin });
+                  }}
+                >
+                  <Input
+                    value={sampleProductUrl}
+                    onChange={(e) => {
+                      setSampleProductUrl(e.target.value);
+                      setSampleUrlError("");
+                    }}
+                    placeholder="https://your-saas.com"
+                    className="h-10"
+                    aria-invalid={Boolean(sampleUrlError)}
+                  />
+                  <Button type="submit" size="sm" className="h-10 shrink-0">
+                    {isZh ? "用我的网址开始" : "Start with my URL"}
+                  </Button>
+                </form>
+              )}
+            </div>
+            {sampleUrlError && <p className="mt-2 text-xs text-destructive">{sampleUrlError}</p>}
+          </div>
+        )}
         {view === "today" && (
           <TodayCommandView
             ledger={ledger}

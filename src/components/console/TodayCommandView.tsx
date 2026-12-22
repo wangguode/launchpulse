@@ -418,6 +418,11 @@ export default function TodayCommandView({
         <div>
           <h1 className="text-2xl font-bold tracking-tight">
             {isZh ? "今日作战室" : "Growth Overview"}
+            {isSample && (
+              <span className="ml-2 align-middle text-xs font-medium text-muted-foreground">
+                {isZh ? "示例数据" : "Sample"}
+              </span>
+            )}
           </h1>
           <p className="text-sm text-muted-foreground mt-0.5">
             {activeTodoCount > 0
@@ -445,7 +450,7 @@ export default function TodayCommandView({
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
         <Card className="@container/card">
           <CardHeader className="pb-1.5">
-            <CardDescription>{isZh ? "Stripe 归因净收入" : "Attributed Revenue (30d)"}</CardDescription>
+            <CardDescription>{isSample ? (isZh ? "示例归因净收入" : "Sample attributed revenue (30d)") : isZh ? "Stripe 归因净收入" : "Attributed Revenue (30d)"}</CardDescription>
             <CardTitle className="text-[28px] font-semibold tracking-tight leading-tight">
               ${ledger.revenue.totalUsd.toLocaleString()}
             </CardTitle>
@@ -473,7 +478,7 @@ export default function TodayCommandView({
 
         <Card className="@container/card">
           <CardHeader className="pb-1.5">
-            <CardDescription>{isZh ? "边缘短链总点击" : "Edge Shortlink Clicks"}</CardDescription>
+            <CardDescription>{isSample ? (isZh ? "示例短链点击" : "Sample shortlink clicks") : isZh ? "边缘短链总点击" : "Edge Shortlink Clicks"}</CardDescription>
             <CardTitle className="text-[28px] font-semibold tracking-tight leading-tight">
               {ledger.revenue.funnel.clicks.toLocaleString()}
             </CardTitle>
@@ -496,7 +501,7 @@ export default function TodayCommandView({
 
         <Card className="@container/card">
           <CardHeader className="pb-1.5">
-            <CardDescription>{isZh ? "已收录高权重目录" : "Verified Backlinks"}</CardDescription>
+            <CardDescription>{isSample ? (isZh ? "示例已收录目录" : "Sample verified backlinks") : isZh ? "已收录高权重目录" : "Verified Backlinks"}</CardDescription>
             <CardTitle className="text-[28px] font-semibold tracking-tight leading-tight">
               {ledger.dirCounts.live}
               <span className="text-base font-normal text-muted-foreground"> / {ledger.dirCounts.total}</span>
@@ -516,7 +521,7 @@ export default function TodayCommandView({
 
         <Card className="@container/card">
           <CardHeader className="pb-1.5">
-            <CardDescription>{isZh ? "高意向求购信号" : "High-Intent Buyer Leads"}</CardDescription>
+            <CardDescription>{isSample ? (isZh ? "示例求购信号" : "Sample buyer leads") : isZh ? "高意向求购信号" : "High-Intent Buyer Leads"}</CardDescription>
             <CardTitle className="text-[28px] font-semibold tracking-tight leading-tight">
               {ledger.leadCounts.pending}
             </CardTitle>
@@ -540,6 +545,7 @@ export default function TodayCommandView({
       <WaveTelemetryMatrix
         directories={ledger.directories}
         isZh={isZh}
+        sample={isSample}
         onSelectDirectory={onOpenDirectory}
         onSelectWave={() => onGoDirectories()}
       />

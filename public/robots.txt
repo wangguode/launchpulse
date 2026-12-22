@@ -1,20 +1,49 @@
 User-agent: *
 Allow: /
 Disallow: /admin
+Disallow: /dashboard
+Disallow: /login
+Disallow: /portal
+Disallow: /api/
 
 User-agent: GPTBot
 Allow: /
+Disallow: /admin
+Disallow: /dashboard
+Disallow: /login
+Disallow: /portal
+Disallow: /api/
 
 User-agent: OAI-SearchBot
 Allow: /
+Disallow: /admin
+Disallow: /dashboard
+Disallow: /login
+Disallow: /portal
+Disallow: /api/
 
 User-agent: ClaudeBot
 Allow: /
+Disallow: /admin
+Disallow: /dashboard
+Disallow: /login
+Disallow: /portal
+Disallow: /api/
 
 User-agent: PerplexityBot
 Allow: /
+Disallow: /admin
+Disallow: /dashboard
+Disallow: /login
+Disallow: /portal
+Disallow: /api/
 
 User-agent: Google-Extended
 Allow: /
+Disallow: /admin
+Disallow: /dashboard
+Disallow: /login
+Disallow: /portal
+Disallow: /api/
 
 Sitemap: https://pulse.statementflow.win/sitemap.xml

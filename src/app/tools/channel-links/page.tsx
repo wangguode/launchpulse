@@ -13,7 +13,9 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { CHANNELS, channelUrl, validPlacement, parseLandingPage } from "@/lib/channel-links";
+import { CHANNELS, channelUrl, validPlacement, parseLandingPage, campaignSlug } from "@/lib/channel-links";
+import { loginHref } from "@/lib/safe-next";
+import { getSiteOrigin } from "@/lib/console-ledger";
 
 const preset = "https://statementflow.win/";
 const options = {
@@ -30,15 +32,110 @@ export default function ChannelLinksPage() {
   const [destination, setDestination] = useState(preset);
   const [medium, setMedium] = useState<typeof CHANNELS[number]>("directory");
   const [placement, setPlacement] = useState("");
+  const [trackedUrl, setTrackedUrl] = useState("");
+  const [trackError, setTrackError] = useState("");
+  const [tracking, setTracking] = useState(false);
+  const [signedIn, setSignedIn] = useState(false);
   useEffect(() => {
     // Dashboard handoff: only the project origin, never an account ID or query string.
-    const site = parseLandingPage(new URLSearchParams(window.location.hash.slice(1)).get("site") ?? "");
+    const hashSite = parseLandingPage(new URLSearchParams(window.location.hash.slice(1)).get("site") ?? "");
+    const querySite = parseLandingPage(new URLSearchParams(window.location.search).get("url") ?? "");
+    const site = hashSite || querySite;
     if (site) setDestination(`${site.origin}/`);
+    void fetch("/api/auth/me")
+      .then((r) => r.json())
+      .then((d: { authenticated?: boolean }) => setSignedIn(Boolean(d.authenticated)))
+      .catch(() => {});
   }, []);
   const invalidPlacement = !validPlacement(placement.trim());
   const invalidDestination = !parseLandingPage(destination);
   const url = channelUrl(destination, medium, placement.trim());
   const params = url ? new URL(url).searchParams : null;
+
+  const saveTrackedShortlink = async () => {
+    const landing = parseLandingPage(destination);
+    if (!landing || invalidPlacement) {
+      setTrackError(isZh ? "请先修正落地页和版位。" : "Correct the landing page and placement first.");
+      return;
+    }
+    setTrackError("");
+    setTracking(true);
+    try {
+      const me = (await fetch("/api/auth/me").then((r) => r.json()).catch(() => ({}))) as { authenticated?: boolean };
+      if (!me.authenticated) {
+        const next = `/tools/channel-links?save=1`;
+        window.location.href = loginHref({ next, url: landing.origin });
+        return;
+      }
+      const overviewRes = await fetch("/api/dashboard/overview");
+      if (overviewRes.status === 401) {
+        window.location.href = loginHref({ next: "/tools/channel-links?save=1", url: landing.origin });
+        return;
+      }
+      const overview = (await overviewRes.json()) as {
+        campaigns?: Array<{ id: number; target_url: string }>;
+      };
+      let campaign = (overview.campaigns || []).find((c) => {
+        try {
+          return new URL(c.target_url).origin === landing.origin;
+        } catch {
+          return false;
+        }
+      });
+      if (!campaign) {
+        const created = await fetch("/api/dashboard/campaign", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            productName: campaignSlug(landing),
+            targetUrl: landing.origin,
+          }),
+        });
+        const createdJson = (await created.json().catch(() => ({}))) as {
+          campaign?: { id: number; target_url: string };
+          error?: string;
+        };
+        if (!created.ok || !createdJson.campaign) {
+          throw new Error(createdJson.error || (isZh ? "无法创建项目" : "Unable to create project"));
+        }
+        campaign = createdJson.campaign;
+      }
+      const tagged = channelUrl(destination, medium, placement.trim());
+      const linkRes = await fetch("/api/dashboard/links", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          campaignId: campaign.id,
+          channel: medium,
+          label: placement.trim() || `${medium} channel link`,
+          destinationUrl: tagged || landing.toString(),
+        }),
+      });
+      const linkJson = (await linkRes.json().catch(() => ({}))) as { code?: string; error?: string };
+      if (!linkRes.ok || !linkJson.code) {
+        throw new Error(linkJson.error || (isZh ? "无法创建追踪短链" : "Unable to create tracked shortlink"));
+      }
+      setTrackedUrl(`${getSiteOrigin()}/r/${linkJson.code}`);
+    } catch (err) {
+      setTrackError(err instanceof Error ? err.message : isZh ? "保存失败，请重试" : "Unable to save. Please retry.");
+    } finally {
+      setTracking(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!signedIn) return;
+    const sp = new URLSearchParams(window.location.search);
+    if (sp.get("save") !== "1") return;
+    const restored = parseLandingPage(sp.get("url") ?? "");
+    if (restored) setDestination(`${restored.origin}/`);
+    void saveTrackedShortlink();
+    const clean = new URL(window.location.href);
+    clean.searchParams.delete("save");
+    window.history.replaceState({}, "", `${clean.pathname}${clean.search}${clean.hash}`);
+    // Auto-save once after login handoff.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [signedIn]);
 
   const fields = [
     ["utm_source", isZh ? "来源" : "Source"],
@@ -130,10 +227,30 @@ export default function ChannelLinksPage() {
           </CardContent>
         </Card>
       </div>
-      <div className="mt-5 flex flex-wrap items-center justify-between gap-3 px-1 text-sm">
-        <p className="flex items-center gap-2 leading-relaxed text-muted-foreground"><IconChartBar className="size-4 shrink-0" />{isZh ? "报表只统计项目短链的点击，直链不计入。" : "Only project shortlinks count toward report clicks."}</p>
-        <Link className={buttonVariants({ variant: "outline" })} href="/dashboard?view=analytics">{isZh ? "前往归因分析" : "Open analytics"}<IconArrowRight /></Link>
-      </div>
+      <Card className="mt-5">
+        <CardHeader>
+          <h2 className="text-lg font-semibold">{isZh ? "保存为 LaunchPulse 追踪短链" : "Save as a LaunchPulse tracked shortlink"}</h2>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <p className="text-sm leading-relaxed text-muted-foreground">
+            {isZh
+              ? "上方 UTM 直链会直接打开落地页，不会在 LaunchPulse 里记录点击。保存为 /r/<code> 短链后，跳转点击才会写入归因报表。"
+              : "The tagged URL above opens the landing page directly and does not record clicks in LaunchPulse. A /r/<code> shortlink does, so the visit can appear in your report."}
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button onClick={() => void saveTrackedShortlink()} disabled={tracking || !url}>
+              {tracking
+                ? isZh ? "保存中…" : "Saving…"
+                : signedIn
+                  ? isZh ? "转为追踪短链" : "Convert to tracked shortlink"
+                  : isZh ? "登录并保存追踪短链" : "Sign in to save a tracked shortlink"}
+            </Button>
+            <Link className={buttonVariants({ variant: "outline" })} href="/dashboard?view=analytics">{isZh ? "前往归因分析" : "Open analytics"}<IconArrowRight /></Link>
+          </div>
+          {trackedUrl && <ChannelLinkCopy key={trackedUrl} url={trackedUrl} isZh={isZh} />}
+          {trackError && <p role="alert" className="text-[13px] text-red-700 dark:text-red-300">{trackError}</p>}
+        </CardContent>
+      </Card>
     </PublicChannelPage>
   );
 }

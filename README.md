@@ -1,22 +1,24 @@
-# LaunchPulse · From a tagged URL to a channel report
+# LaunchPulse · Directory distribution, buyer radar, and channel attribution
 
-[Build a channel link](https://pulse.statementflow.win/tools/channel-links) · [Explore a 30-day sample](https://pulse.statementflow.win/report?id=demo-acmeflow) · [Dashboard](https://pulse.statementflow.win/dashboard?sample=1)
+[Open the homepage](https://pulse.statementflow.win/) · [Build a channel link](https://pulse.statementflow.win/tools/channel-links) · [Explore the sample console](https://pulse.statementflow.win/dashboard?sample=1) · [Sample report](https://pulse.statementflow.win/report?id=demo-acmeflow)
 
-Enter a landing page, choose a channel and copy the tagged URL. A direct link adds UTM parameters; it does not pass through a LaunchPulse redirect. The sample report is a separate, simulated campaign, not a measurement of the link you just made.
+LaunchPulse is a post-launch workspace for indie founders and lean B2B teams. Calibrate a Brand Kit, pace 100+ directory submissions, watch buyer-intent threads, and attribute tagged channel URLs plus `/r/<code>` shortlinks to a public report.
 
-[![AcmeFlow sample: trend and share by channel, illustrative figures only](./assets/launchpulse-report.png)](https://pulse.statementflow.win/report?id=demo-acmeflow)
+Free tools sit on the same story:
 
-Switch between clicks, conversions and revenue. Use **Show daily table** to inspect the 30 values behind each chart, or **Export PDF** for a printable report. Figures are examples, not customer results.
+- [Channel link builder](https://pulse.statementflow.win/tools/channel-links) adds UTM tags in the browser. Direct tagged URLs do **not** record clicks inside LaunchPulse. Tracked `/r/<code>` shortlinks do.
+- [30-day sample report](https://pulse.statementflow.win/report?id=demo-acmeflow) uses simulated figures, not customer results.
+- [Directory finder](https://pulse.statementflow.win/tools/directory-finder), [AEO checker](https://pulse.statementflow.win/tools/aeo-checker), and [`/llms.txt` generator](https://pulse.statementflow.win/tools/llms-txt-generator) help founders inspect launch readiness before paying.
 
-[生成渠道链接](https://pulse.statementflow.win/tools/channel-links) · [查看模拟报表](https://pulse.statementflow.win/report?id=demo-acmeflow)（可切换中文）。带 UTM 的直链不会产生平台短链点击记录，报表使用独立的模拟数据。
+Homepage, sandbox, and report numbers such as sample revenue or click totals are labeled sample data.
 
-## More tools
+[生成渠道链接](https://pulse.statementflow.win/tools/channel-links) · [查看模拟报表](https://pulse.statementflow.win/report?id=demo-acmeflow)。带 UTM 的直链不会产生平台短链点击记录；`/r/<code>` 追踪短链才会写入 LaunchPulse 报表。报表与沙盒中的数字均为示例数据。
 
-   - [12-Point AEO & AI Crawler Checker](https://pulse.statementflow.win/tools/aeo-checker)
-   - [`/llms.txt` Manifest Studio](https://pulse.statementflow.win/tools/llms-txt-generator)
-   - [100+ SaaS Directory Finder](https://pulse.statementflow.win/tools/directory-finder)
+## Pricing
 
----
+- Launch Starter: $39 one-time self-serve kit — 100+ direct Submit URLs, Brand Copy Pack, HTTP 200 verification. Manual DFY is not included.
+- Growth Command Pro: $29/month — 3-wave pacing, buyer radar, reply studio, and public attribution reports.
+- Done-For-You Concierge: $299 one-time — human Brand Kit polish and manual directory submission.
 
 ## Tech Stack
 

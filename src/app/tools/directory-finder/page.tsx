@@ -287,18 +287,18 @@ export default function DirectoryFinderToolPage() {
                 </div>
                 <p className="text-xs sm:text-sm text-muted-foreground">
                   {isZh
-                    ? "解锁 $39 启动包：获取全部 30 个实测存活高权目录直达入口 + 一键英文文案包 + 额外赠送前 5 个高权目录纯人工代投（48h 截图回执）；或选 $299 由我们人工逐站代投全部 30 个站点。"
-                    : "Unlock Launch Starter ($39 once): all 30 verified high-DR direct submit URLs, 1-click Brand Kit copy pack + BONUS 5 human manual directory submissions (48h proof) — or book $299 Full 30-Dir Human DFY."}
+                    ? "解锁 $39 自助加速包：全部 100+ 直达 Submit URL、英文物料包与自动 HTTP 200 验活。人工代投仅包含在 $299 全托管方案中。"
+                    : "Unlock Launch Starter ($39 once): all 100+ direct Submit URLs, Brand Copy Pack, and automated HTTP 200 verification. Manual Done-For-You submissions stay on the $299 Concierge plan."}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <Button size="sm" variant="secondary" disabled={quickUnlocking} onClick={() => void handleDirectBlitzUnlock()}>
                   {quickUnlocking
                     ? isZh ? "跳转中..." : "Opening..."
-                    : isZh ? "5 站代投+30 站全库 · $39" : "5 DFY + 30-Dir Kit · $39"}
+                    : isZh ? "解锁 100+ 自助包 · $39" : "Unlock 100+ Kit · $39"}
                 </Button>
                 <Button size="sm" onClick={() => setCheckoutPlanDialog("dfy")}>
-                  {isZh ? "30 站全人工代投 · $299" : "Full 30-Dir DFY · $299"}
+                  {isZh ? "全人工代投 · $299" : "Book Concierge · $299"}
                   <IconArrowRight className="size-3.5" />
                 </Button>
               </div>
@@ -566,11 +566,11 @@ export default function DirectoryFinderToolPage() {
             <DialogTitle className="text-base">
               {checkoutPlanDialog === "dfy"
                 ? isZh
-                  ? "预约 30 个高权目录全人工代投 ($299)"
-                  : "Book Full 30-Directory Human Done-For-You ($299)"
+                  ? "预约全人工代投 ($299)"
+                  : "Book Done-For-You Concierge ($299)"
                 : isZh
-                ? "解锁 5 站人工代投 + 全部 30 个目录直达库 ($39)"
-                : "Get 5 Manual DFY Submissions + All 30 Submit URLs ($39)"}
+                ? "解锁 100+ 目录自助加速包 ($39)"
+                : "Unlock the 100+ Directory Starter Kit ($39)"}
             </DialogTitle>
           </DialogHeader>
           <form onSubmit={handleConfirmUnlockCheckout} className="space-y-4 pt-1">

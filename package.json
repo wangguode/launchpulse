@@ -5,6 +5,8 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "typecheck": "tsc --noEmit",
+    "lint": "tsc --noEmit",
     "teardown": "node scripts/generate-teardown.mjs",
     "hunt": "node scripts/daily-hunt.mjs",
     "ops:sync": "node scripts/sync-ops.mjs",

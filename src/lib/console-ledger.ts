@@ -368,6 +368,11 @@ export function computeBrandKitProgress(kit: BrandKitRecord | null) {
  * - 买家收件箱：全部 12 = 待跟进 3 + 已回复 6 + 已转化 3
  * - 100 目录：完全由 DISTRIBUTION_DIRECTORIES 实时计算，零手写偏差
  */
+function sampleDay(daysAgo: number, withTime = false): string {
+  const d = new Date(Date.now() - daysAgo * 86400 * 1000);
+  return withTime ? d.toISOString().slice(0, 16).replace("T", " ") : d.toISOString().slice(0, 10);
+}
+
 export function buildSampleOverview(): OverviewPayload {
   const dailySeries = Array.from({ length: 30 }, (_, idx) => {
     const d = new Date(Date.now() - (29 - idx) * 86400 * 1000).toISOString().slice(0, 10);
@@ -386,12 +391,12 @@ export function buildSampleOverview(): OverviewPayload {
       directory_id: dir.id,
       status,
       live_backlink_url: isVerified ? `${dir.url.replace(/\/$/, "")}/products/acmeflow` : "",
-      updated_at: isVerified ? "2026-11-24" : "2026-11-23",
+      updated_at: isVerified ? sampleDay(2) : sampleDay(3),
       moderation_state: index < 30 || status !== "queued" ? "approved" : "approved",
       scheduled_wave: dir.wave,
       last_http_status: isVerified ? 200 : 0,
       is_dofollow_verified: isVerified && dir.linkType === "dofollow",
-      last_checked_at: isVerified ? "2026-11-25 02:10" : "",
+      last_checked_at: isVerified ? sampleDay(1, true) : "",
     };
   });
 
@@ -485,7 +490,7 @@ export function buildSampleOverview(): OverviewPayload {
       competitors: ["UptimeRobot", "Better Stack"],
       excludeWords: ["hiring", "freelancer", "what are you working on"],
       sources: ["hn", "reddit", "github", "devto", "lobsters"],
-      last_scanned_at: "2026-11-25 02:40",
+      last_scanned_at: sampleDay(1, true),
     },
     // 严格对账：3 待跟进(new) + 6 已回复(replied) + 3 已转化(won) = 12 条
     radarLeads: [
@@ -501,7 +506,7 @@ export function buildSampleOverview(): OverviewPayload {
         intent_type: "buying",
         intent_score: 96,
         status: "new",
-        posted_at: "2026-11-25",
+        posted_at: sampleDay(0),
         relative_time_zh: "2小时前",
         relative_time_en: "2h ago",
       },
@@ -517,7 +522,7 @@ export function buildSampleOverview(): OverviewPayload {
         intent_type: "alternative",
         intent_score: 95,
         status: "new",
-        posted_at: "2026-11-24",
+        posted_at: sampleDay(1),
         relative_time_zh: "昨天",
         relative_time_en: "1d ago",
       },
@@ -533,7 +538,7 @@ export function buildSampleOverview(): OverviewPayload {
         intent_type: "pain",
         intent_score: 91,
         status: "new",
-        posted_at: "2026-11-23",
+        posted_at: sampleDay(2),
         relative_time_zh: "2天前",
         relative_time_en: "2d ago",
       },
@@ -548,7 +553,7 @@ export function buildSampleOverview(): OverviewPayload {
         intent_type: "pain",
         intent_score: 89,
         status: "replied",
-        posted_at: "2026-11-22",
+        posted_at: sampleDay(3),
         relative_time_zh: "3天前",
         relative_time_en: "3d ago",
       },
@@ -563,7 +568,7 @@ export function buildSampleOverview(): OverviewPayload {
         intent_type: "buying",
         intent_score: 92,
         status: "replied",
-        posted_at: "2026-11-21",
+        posted_at: sampleDay(4),
         relative_time_zh: "4天前",
         relative_time_en: "4d ago",
       },
@@ -578,7 +583,7 @@ export function buildSampleOverview(): OverviewPayload {
         intent_type: "alternative",
         intent_score: 94,
         status: "replied",
-        posted_at: "2026-11-20",
+        posted_at: sampleDay(5),
         relative_time_zh: "5天前",
         relative_time_en: "5d ago",
       },
@@ -593,7 +598,7 @@ export function buildSampleOverview(): OverviewPayload {
         intent_type: "pain",
         intent_score: 86,
         status: "replied",
-        posted_at: "2026-11-19",
+        posted_at: sampleDay(6),
         relative_time_zh: "6天前",
         relative_time_en: "6d ago",
       },
@@ -608,7 +613,7 @@ export function buildSampleOverview(): OverviewPayload {
         intent_type: "buying",
         intent_score: 90,
         status: "replied",
-        posted_at: "2026-11-18",
+        posted_at: sampleDay(7),
         relative_time_zh: "7天前",
         relative_time_en: "7d ago",
       },
@@ -623,7 +628,7 @@ export function buildSampleOverview(): OverviewPayload {
         intent_type: "buying",
         intent_score: 88,
         status: "replied",
-        posted_at: "2026-11-17",
+        posted_at: sampleDay(8),
         relative_time_zh: "8天前",
         relative_time_en: "8d ago",
       },
@@ -638,7 +643,7 @@ export function buildSampleOverview(): OverviewPayload {
         intent_type: "buying",
         intent_score: 97,
         status: "won",
-        posted_at: "2026-11-16",
+        posted_at: sampleDay(9),
         relative_time_zh: "9天前",
         relative_time_en: "9d ago",
       },
@@ -653,7 +658,7 @@ export function buildSampleOverview(): OverviewPayload {
         intent_type: "alternative",
         intent_score: 95,
         status: "won",
-        posted_at: "2026-11-14",
+        posted_at: sampleDay(11),
         relative_time_zh: "11天前",
         relative_time_en: "11d ago",
       },
@@ -668,7 +673,7 @@ export function buildSampleOverview(): OverviewPayload {
         intent_type: "pain",
         intent_score: 93,
         status: "won",
-        posted_at: "2026-11-12",
+        posted_at: sampleDay(13),
         relative_time_zh: "13天前",
         relative_time_en: "13d ago",
       },
@@ -705,10 +710,10 @@ export function buildSampleOverview(): OverviewPayload {
         { device: "mobile", clicks: 310 },
       ],
       recentClicks: [
-        { code: "acme-dir", channel: "directory", country: "US", device: "desktop", referer: "sourceforge.net", clicked_at: "2026-11-25 02:18" },
-        { code: "acme-hn", channel: "community", country: "DE", device: "desktop", referer: "news.ycombinator.com", clicked_at: "2026-11-25 01:44" },
-        { code: "acme-dir", channel: "directory", country: "GB", device: "mobile", referer: "alternativeto.net", clicked_at: "2026-11-25 00:52" },
-        { code: "acme-vs", channel: "seo", country: "JP", device: "desktop", referer: "google.com", clicked_at: "2026-11-24 23:31" },
+        { code: "acme-dir", channel: "directory", country: "US", device: "desktop", referer: "sourceforge.net", clicked_at: sampleDay(1, true) },
+        { code: "acme-hn", channel: "community", country: "DE", device: "desktop", referer: "news.ycombinator.com", clicked_at: sampleDay(1, true) },
+        { code: "acme-dir", channel: "directory", country: "GB", device: "mobile", referer: "alternativeto.net", clicked_at: sampleDay(1, true) },
+        { code: "acme-vs", channel: "seo", country: "JP", device: "desktop", referer: "google.com", clicked_at: sampleDay(2, true) },
       ],
     },
   };

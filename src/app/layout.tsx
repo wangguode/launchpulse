@@ -19,14 +19,14 @@ const jetbrainsMono = JetBrains_Mono({
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://pulse.statementflow.win"),
-  title: "LaunchPulse — 3-Wave SaaS Directory Distribution, Buyer Radar & Edge Attribution",
+  title: "LaunchPulse — Directory Distribution, Buyer Radar & Channel Attribution",
   description:
-    "Post-launch distribution & revenue attribution workspace for SaaS founders: staggered 3-wave pacing across 100+ vetted directories, live HTTP 200 & dofollow verification, 24/7 Reddit/HN/GitHub buyer radar, and sub-10ms Cloudflare Edge shortlinks.",
+    "Post-launch workspace for SaaS founders: pace 100+ directory submissions, watch buyer-intent threads, tag channel URLs, and attribute /r/ shortlink clicks to a verifiable report.",
   robots: { index: true, follow: true },
   openGraph: {
-    title: "LaunchPulse — 3-Wave SaaS Directory Distribution & Edge Attribution",
+    title: "LaunchPulse — Directory Distribution, Buyer Radar & Channel Attribution",
     description:
-      "Turn 100+ curated SaaS directories and buyer-intent threads into verifiable revenue with 3-wave pacing, live backlink checks, and sub-10ms /r/ edge shortlinks.",
+      "Pace 100+ curated directories, capture buyer-intent threads, and attribute tagged channel links plus /r/ shortlinks to a public growth report.",
     url: "https://pulse.statementflow.win",
     siteName: "LaunchPulse",
     images: [
@@ -41,9 +41,9 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "LaunchPulse — 3-Wave SaaS Directory Distribution & Edge Attribution",
+    title: "LaunchPulse — Directory Distribution, Buyer Radar & Channel Attribution",
     description:
-      "100+ curated SaaS directories paced across 3 waves, live HTTP 200 + dofollow verification, 12-point AEO scanner, and sub-10ms edge attribution.",
+      "100+ curated SaaS directories paced across 3 waves, live HTTP 200 + dofollow verification, buyer radar, and tracked channel shortlinks.",
     images: ["/og-launchpulse-v8.png"],
   },
 };
@@ -81,7 +81,7 @@ export default function RootLayout({
               operatingSystem: "Web",
               url: "https://pulse.statementflow.win",
               description:
-                "100+ curated SaaS directory distribution, 24/7 Reddit/HN/GitHub buyer intent radar, and Cloudflare Edge revenue attribution.",
+                "100+ curated SaaS directory distribution, buyer-intent radar, tagged channel links, and Cloudflare Edge revenue attribution.",
               offers: {
                 "@type": "AggregateOffer",
                 lowPrice: "29",

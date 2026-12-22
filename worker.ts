@@ -10,6 +10,7 @@
  */
 
 import { campaignSlug, channelUrl, isChannel, parseSafePublicHttpsUrl, parseLandingPage } from "./src/lib/channel-links";
+import { REVOKE_ORDERS_SQL, revokeStatusForEvent } from "./src/lib/billing-revoke";
 import {
   handleAutofillBrandKit,
   handleDeepLiveScan,
@@ -1114,10 +1115,11 @@ async function handleWebhook(request: Request, env: Env): Promise<Response> {
             ].join("\n"),
           });
         } else if (isRevoke) {
-          await env.DB.prepare(
-            `UPDATE customers_orders SET status = ?1 WHERE order_id = ?2 OR order_id = (?2 || '_acct') OR customer_email = ?3`
-          )
-            .bind(/refund|dispute/.test(evt) ? "refunded" : "canceled", orderId, email)
+          // Match only this order (and its `_acct` companion). Never revoke sibling
+          // orders that merely share the same customer_email. Replays are no-ops
+          // once the row already holds the target status.
+          await env.DB.prepare(REVOKE_ORDERS_SQL)
+            .bind(revokeStatusForEvent(evt), orderId)
             .run();
         } else {
           await ensureEmailOutboxTable(env);
@@ -1138,15 +1140,15 @@ async function handleWebhook(request: Request, env: Env): Promise<Response> {
               .run();
           }
 
-          // 若为 $299 DFY 全案代投或 $39 含 5 站人工代投启动包，幂等入队 dfy_fulfillment_jobs 确保人工履约零遗漏
-          if (plan === "dfy" || plan === "blitz") {
-            const initialStatus = plan === "dfy" ? "queued_wave1" : "queued_starter5";
+          // Manual DFY fulfillment is exclusive to the $299 Concierge plan.
+          // The $39 Starter Kit is self-serve: 100+ submit URLs, Brand Copy Pack, HTTP 200 checks.
+          if (plan === "dfy") {
             await env.DB.prepare(
               `INSERT INTO dfy_fulfillment_jobs (order_id, customer_email, target_url, slug, status, updated_at)
-               VALUES (?1, ?2, ?3, ?4, ?5, datetime('now'))
+               VALUES (?1, ?2, ?3, ?4, 'queued_wave1', datetime('now'))
                ON CONFLICT(order_id) DO UPDATE SET updated_at = datetime('now')`
             )
-              .bind(orderId, email, targetUrl, slug, initialStatus)
+              .bind(orderId, email, targetUrl, slug)
               .run();
           }
 
@@ -1171,9 +1173,9 @@ async function handleWebhook(request: Request, env: Env): Promise<Response> {
 
             const planDisplayName =
               plan === "dfy"
-                ? "30-Directory Full Done-For-You Concierge ($299)"
+                ? "Done-For-You Concierge ($299)"
                 : plan === "blitz"
-                ? "5 Manual DFY + 30-Directory Starter Pack ($39)"
+                ? "100+ SaaS Directory Starter Kit ($39)"
                 : "Growth Command & Buyer Radar Pro ($29/mo)";
 
             await sendResendEmail(env, {
@@ -1184,12 +1186,12 @@ async function handleWebhook(request: Request, env: Env): Promise<Response> {
                 "",
                 "Your payment is confirmed and your workspace is unlocked immediately (no password needed).",
                 "",
-                `• Customer Portal (30 Verified DR 70+ Directories, Bonus /llms.txt, Re-Scan & Buyer Feed): ${portalLink}`,
+                `• Customer Portal (workspace, Brand Copy Pack, HTTP 200 checks & Buyer Feed): ${portalLink}`,
                 slug ? `• Unlocked War-Room Report: ${warRoomLink}` : "",
                 plan === "dfy"
-                  ? "• Full 30-Directory Done-For-You Concierge Queued: Please verify your Brand Launch Kit in the console; Wave 1 starts within 24 hours."
+                  ? "• Done-For-You Concierge Queued: Please verify your Brand Launch Kit in the console; Wave 1 starts within 24 hours. This plan covers manual submission to 70+ free high-DR directories plus a ready pack for 30+ gated sites."
                   : plan === "blitz"
-                  ? "• Bonus 5 Manual DFY Submissions Queued: Reply with your 1-line tagline (or fill your Brand Kit in the portal) and we will manually submit your top 5 directories within 48 hours with screenshot receipts!"
+                  ? "• 100+ Directory Starter Kit unlocked: all direct Submit URLs, the Brand Copy Pack, Wave 1 pacing, and automated HTTP 200 verification are ready in your workspace. Manual Done-For-You submissions are included only with the $299 Concierge plan."
                   : "",
                 "",
                 "Need anything? Simply reply to this email (hello@statementflow.win).",
@@ -1212,9 +1214,9 @@ async function handleWebhook(request: Request, env: Env): Promise<Response> {
                 `- Target URL: ${targetUrl || slug || "N/A"}`,
                 `- Auto-Unlock Status: Active & Magic Link Sent`,
                 plan === "dfy"
-                  ? `- Action: Added to /api/admin/dfy-queue (queued_wave1 · Full 30 directories).`
+                  ? `- Action: Added to /api/admin/dfy-queue (queued_wave1 · Concierge manual submissions).`
                   : plan === "blitz"
-                  ? `- Action: Added to /api/admin/dfy-queue (queued_starter5 · Fulfill 5 manual starter submissions within 48h).`
+                  ? `- Action: Self-serve $39 Starter Kit unlocked (100+ URLs, copy pack, HTTP 200 checks). No manual DFY queue.`
                   : `- Action: 100% Self-Serve Automated Radar.`,
               ].join("\n"),
             });
@@ -2761,7 +2763,12 @@ async function runIndexingCheck(env: Env): Promise<{ lines: string[]; data: Reco
       ...locs.filter((l) => l.includes("/state/")).slice(0, 1),
       ...locs.filter((l) => l.includes("/guides/")).slice(0, 1),
     ]).catch(() => null),
-    checkSiteIndexability(pulseOrigin, pulseGet, () => []).catch(() => null),
+    checkSiteIndexability(pulseOrigin, pulseGet, () => [
+      `${pulseOrigin}/`,
+      `${pulseOrigin}/tools/directory-finder`,
+      `${pulseOrigin}/tools/channel-links`,
+      `${pulseOrigin}/tools/aeo-checker`,
+    ]).catch(() => null),
   ]);
 
   type Row = { k: string; cnt: number };
@@ -3864,7 +3871,7 @@ export default {
           text: [
             `Hi there,`,
             ``,
-            `Noticed you started unlocking LaunchPulse (${ab.plan === "dfy" ? "$299 Full DFY" : "$39 5-DFY + 30-Dir Starter Pack"}) for ${abTarget} earlier — just checking if you hit any checkout snag or had a question.`,
+            `Noticed you started unlocking LaunchPulse (${ab.plan === "dfy" ? "$299 Done-For-You Concierge" : "$39 100+ Directory Starter Kit"}) for ${abTarget} earlier — just checking if you hit any checkout snag or had a question.`,
             ``,
             `If you'd like to verify our manual submission quality before paying a cent: reply "sample" to this email and I will manually submit ${abTarget} to 2 curated directories free within 24 hours and send over the live screenshot proof.`,
             ``,

@@ -11,6 +11,7 @@ interface WaveTelemetryMatrixProps {
   onSelectWave?: (wave: "all" | "1" | "2" | "3") => void;
   activeWave?: string;
   className?: string;
+  sample?: boolean;
 }
 
 /**
@@ -25,6 +26,7 @@ export default function WaveTelemetryMatrix({
   onSelectWave,
   activeWave,
   className,
+  sample = false,
 }: WaveTelemetryMatrixProps) {
   const waves = ([1, 2, 3] as const).map((w) => {
     const items = directories
@@ -74,6 +76,11 @@ export default function WaveTelemetryMatrix({
           <span className="lp-frost-chip text-xs">
             {isZh ? "反沙盒自然节奏投递" : "Anti-sandbox staggered pacing"}
           </span>
+          {sample && (
+            <span className="lp-frost-chip text-xs">
+              {isZh ? "示例数据" : "Sample"}
+            </span>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-4 text-[12.5px] text-muted-foreground">
@@ -129,8 +136,8 @@ export default function WaveTelemetryMatrix({
                       title={
                         isLockedBar
                           ? isZh
-                            ? `已锁定高权目录 (DR ${dir.dr}) · $39 解锁全部 30 站 + 赠 5 站人工代投`
-                            : `Locked Directory (DR ${dir.dr}) · Unlock all 30 + 5 manual DFY for $39`
+                            ? `已锁定高权目录 (DR ${dir.dr}) · $39 解锁全部 100+ 直达提交链接、文案包与 HTTP 200 验活`
+                            : `Locked Directory (DR ${dir.dr}) · Unlock all 100+ Submit URLs, Brand Copy Pack & HTTP 200 checks for $39`
                           : `${dir.name} (DR ${dir.dr}) · ${dir.effectiveStatus}`
                       }
                       onClick={(e) => {

@@ -473,6 +473,7 @@ export default function DirectoriesChannelsView({
         directories={ledger.directories}
         unlockedIds={unlockedIdSet}
         isZh={isZh}
+        sample={isSample}
         activeWave={waveFilter}
         onSelectWave={(w) => setWaveFilter(w)}
         onSelectDirectory={(d) => {
