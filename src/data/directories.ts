@@ -4,7 +4,14 @@
  * 严格剔除需企业实名认证的封闭站点（G2 / Capterra / Crunchbase / Wellfound）；
  * 每条包含精确 submitUrl、DR 权重、估算月流量、审核 SLA、投放波次（1–3 周自然节奏）、
  * 外链属性（dofollow/nofollow）与定价模式（free/freemium）。
+ *
+ * lastVerified is the curated catalog baseline date from git history
+ * (2026-11-25, 100-directory list). It is not a live scrape timestamp.
  */
+
+export const DIRECTORY_CATALOG_VERIFIED_AT = "2026-11-25";
+export const DIRECTORY_CATALOG_VERIFIED_NOTE =
+  "Curated catalog baseline from the 2026-11-25 directory list. This is not a live scrape timestamp.";
 
 export interface DirectoryChannel {
   id: string;
@@ -20,9 +27,10 @@ export interface DirectoryChannel {
   approvalSla: string;
   wave: 1 | 2 | 3;
   defaultStatus: "queued" | "submitted" | "live";
+  lastVerified: string;
 }
 
-export const DISTRIBUTION_DIRECTORIES: DirectoryChannel[] = [
+const DIRECTORY_ROWS: Array<Omit<DirectoryChannel, "lastVerified">> = [
   // ==================== WAVE 1 · TIER 1 权威高权重核心站（DR 70–91） ====================
   { id: "d01", name: "SourceForge Software", url: "https://sourceforge.net", submitUrl: "https://sourceforge.net/software/vendors/new", dr: 91, category: "SaaS Directory", linkType: "dofollow", pricing: "free", tier: 1, monthlyTraffic: "18.4M", approvalSla: "2–5d", wave: 1, defaultStatus: "live" },
   { id: "d02", name: "Slashdot Software", url: "https://slashdot.org/software", submitUrl: "https://slashdot.org/software/vendors/new", dr: 88, category: "SaaS Directory", linkType: "dofollow", pricing: "free", tier: 1, monthlyTraffic: "4.6M", approvalSla: "2–5d", wave: 1, defaultStatus: "live" },
@@ -129,3 +137,8 @@ export const DISTRIBUTION_DIRECTORIES: DirectoryChannel[] = [
   { id: "d99", name: "AI Tool Hunt", url: "https://www.aitoolhunt.com", submitUrl: "https://www.aitoolhunt.com/add-ai", dr: 49, category: "AI Aggregator", linkType: "dofollow", pricing: "free", tier: 3, monthlyTraffic: "135K", approvalSla: "24–48h", wave: 3, defaultStatus: "queued" },
   { id: "d100", name: "Hunted.space", url: "https://hunted.space", submitUrl: "https://hunted.space/submit", dr: 53, category: "Launchpad", linkType: "dofollow", pricing: "free", tier: 2, monthlyTraffic: "145K", approvalSla: "Instant", wave: 3, defaultStatus: "queued" },
 ];
+
+export const DISTRIBUTION_DIRECTORIES: DirectoryChannel[] = DIRECTORY_ROWS.map((row) => ({
+  ...row,
+  lastVerified: DIRECTORY_CATALOG_VERIFIED_AT,
+}));

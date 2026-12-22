@@ -12,10 +12,15 @@ import {
   IconSearch,
   IconShieldCheck,
 } from "@tabler/icons-react";
-import { DISTRIBUTION_DIRECTORIES } from "@/data/directories";
+import {
+  DIRECTORY_CATALOG_VERIFIED_AT,
+  DIRECTORY_CATALOG_VERIFIED_NOTE,
+  DISTRIBUTION_DIRECTORIES,
+} from "@/data/directories";
 import { useI18n } from "@/components/I18nProvider";
 import BrandMark from "@/components/BrandMark";
 import LangSwitcher from "@/components/LangSwitcher";
+import ShareDiagnosticCard from "@/components/ShareDiagnosticCard";
 import DomainFavicon from "@/components/frosted/DomainFavicon";
 import { ThemeModeToggle } from "@/components/themes/theme-mode-toggle";
 import { Badge } from "@/components/ui/badge";
@@ -42,6 +47,12 @@ import {
 } from "@/components/ui/table";
 import { channelUrl, parseLandingPage } from "@/lib/channel-links";
 import { formatCategoryLabel, formatSlaLabel } from "@/lib/console-ledger";
+import {
+  directorySharePath,
+  directoryShareUrl,
+  parseDirectoryShareSearch,
+  summarizeDirectoryShare,
+} from "@/lib/diagnostic-share";
 
 const FREE_PREVIEW_LIMIT = 18;
 
@@ -77,6 +88,8 @@ export default function DirectoryFinderToolPage() {
   const [quickUnlocking, setQuickUnlocking] = useState(false);
   const [preparedDirectoryId, setPreparedDirectoryId] = useState(DISTRIBUTION_DIRECTORIES[0]?.id || "");
   const [copiedUrl, setCopiedUrl] = useState("");
+  const [copiedShare, setCopiedShare] = useState(false);
+  const [filtersHydrated, setFiltersHydrated] = useState(false);
 
   const handleDirectBlitzUnlock = async () => {
     setQuickUnlocking(true);
@@ -98,6 +111,31 @@ export default function DirectoryFinderToolPage() {
       setQuickUnlocking(false);
     }
   };
+
+  useEffect(() => {
+    const shared = parseDirectoryShareSearch(window.location.search);
+    setQuery(shared.query);
+    setCategory(shared.category);
+    setOnlyDofollow(shared.dofollow);
+    setMinDr(shared.minDr);
+    setFiltersHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    if (!filtersHydrated) return;
+    const nextPath = directorySharePath({
+      query,
+      category: category as "all" | "SaaS Directory" | "AI Aggregator" | "Launchpad" | "Dev & Indie",
+      dofollow: onlyDofollow,
+      minDr,
+    });
+    const token = new URLSearchParams(window.location.search).get("token");
+    const withToken = token ? `${nextPath}${nextPath.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}` : nextPath;
+    const current = `${window.location.pathname}${window.location.search}`;
+    if (current !== withToken) {
+      window.history.replaceState({}, "", withToken);
+    }
+  }, [filtersHydrated, query, category, onlyDofollow, minDr]);
 
   useEffect(() => {
     let cancelled = false;
@@ -180,6 +218,31 @@ export default function DirectoryFinderToolPage() {
   };
 
   const dofollowTotal = DISTRIBUTION_DIRECTORIES.filter((d) => d.linkType === "dofollow").length;
+  const matchingDofollow = filtered.filter((d) => d.linkType === "dofollow").length;
+  const shareFilters = {
+    query,
+    category: category as "all" | "SaaS Directory" | "AI Aggregator" | "Launchpad" | "Dev & Indie",
+    dofollow: onlyDofollow,
+    minDr,
+  };
+  const shareUrl = directoryShareUrl(shareFilters);
+  const shareSummary = summarizeDirectoryShare({
+    total: DISTRIBUTION_DIRECTORIES.length,
+    matching: filtered.length,
+    dofollow: matchingDofollow,
+    lastVerified: DIRECTORY_CATALOG_VERIFIED_AT,
+  });
+
+  const handleCopyShare = async () => {
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedShare(true);
+      window.setTimeout(() => setCopiedShare(false), 1600);
+      toast.success(isZh ? "目录诊断链接已复制" : "Directory diagnostic link copied");
+    } catch {
+      toast.error(isZh ? "复制失败，请手动选择链接" : "Copy failed — select the URL manually");
+    }
+  };
 
   const handleConfirmUnlockCheckout = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -248,24 +311,24 @@ export default function DirectoryFinderToolPage() {
               <div className="lp-btn-bevel flex size-8 items-center justify-center rounded-[10px]">
                 <BrandMark className="size-4" tone="light" />
               </div>
-              <span>LaunchPulse</span>
+              <span className="hidden sm:inline">LaunchPulse</span>
             </Link>
-            <span className="text-muted-foreground opacity-50">/</span>
-            <span className="text-muted-foreground truncate">{isZh ? "100+ 目录检索库" : "Directory Finder"}</span>
+            <span className="hidden text-muted-foreground opacity-50 sm:inline">/</span>
+            <span className="hidden text-muted-foreground truncate sm:inline">{isZh ? "100+ 目录检索库" : "Directory Finder"}</span>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
             <LangSwitcher />
             <ThemeModeToggle />
             {isUnlocked ? (
-              <Button size="sm" render={<Link href="/dashboard" />}>
-                {isZh ? "进入已解锁指挥台" : "Open Console"}
+              <Button size="sm" className="px-2 sm:px-3" render={<Link href="/dashboard" />}>
+                {isZh ? "指挥台" : "Console"}
               </Button>
             ) : (
-              <Button size="sm" disabled={quickUnlocking} onClick={() => void handleDirectBlitzUnlock()}>
+              <Button size="sm" className="px-2 sm:px-3" disabled={quickUnlocking} onClick={() => void handleDirectBlitzUnlock()}>
                 {quickUnlocking
                   ? isZh ? "跳转中..." : "Opening..."
-                  : isZh ? "解锁全部 100 站 · $39" : "Unlock All 100 · $39"}
+                  : isZh ? "解锁 · $39" : "Unlock · $39"}
               </Button>
             )}
           </div>
@@ -306,6 +369,20 @@ export default function DirectoryFinderToolPage() {
           </Card>
         )}
 
+        <ShareDiagnosticCard
+          title={isZh ? "可分享的目录筛选诊断卡" : "Shareable directory diagnostic card"}
+          description={
+            isZh
+              ? `${shareSummary}。${DIRECTORY_CATALOG_VERIFIED_NOTE}`
+              : `${shareSummary}. ${DIRECTORY_CATALOG_VERIFIED_NOTE}`
+          }
+          shareUrl={shareUrl}
+          copied={copiedShare}
+          copyLabel={isZh ? "复制筛选链接" : "Copy diagnostic link"}
+          copiedLabel={isZh ? "已复制" : "Copied"}
+          onCopy={() => void handleCopyShare()}
+        />
+
         <Card>
           <CardHeader className="space-y-4">
             <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
@@ -315,8 +392,8 @@ export default function DirectoryFinderToolPage() {
                 </CardTitle>
                 <CardDescription className="mt-1 tabular-nums">
                   {isZh
-                    ? `共收录 ${DISTRIBUTION_DIRECTORIES.length} 个经人工清洗的可公开提交站点（含 ${dofollowTotal} 个传递权重外链），剔除死链与垃圾站群。`
-                    : `${DISTRIBUTION_DIRECTORIES.length} verified public directories (${dofollowTotal} dofollow) with live DR, traffic & review SLA estimates.`}
+                    ? `共收录 ${DISTRIBUTION_DIRECTORIES.length} 个经人工清洗的可公开提交站点（含 ${dofollowTotal} 个传递权重外链）。目录核对日期为 ${DIRECTORY_CATALOG_VERIFIED_AT} 的人工整理基线，不是实时抓取时间戳。`
+                    : `${DISTRIBUTION_DIRECTORIES.length} curated public directories (${dofollowTotal} dofollow). lastVerified ${DIRECTORY_CATALOG_VERIFIED_AT} is the curated catalog baseline, not a live scrape timestamp.`}
                 </CardDescription>
               </div>
               <Badge variant="secondary" className="font-mono tabular-nums self-start md:self-auto">
@@ -455,6 +532,7 @@ export default function DirectoryFinderToolPage() {
                   <TableHead className="hidden sm:table-cell">{isZh ? "所属分类" : "Category"}</TableHead>
                   <TableHead className="hidden md:table-cell">{isZh ? "月访问估算" : "Est. Traffic"}</TableHead>
                   <TableHead className="hidden md:table-cell">{isZh ? "预计审核" : "Review"}</TableHead>
+                  <TableHead className="hidden lg:table-cell">{isZh ? "核对日期" : "Verified"}</TableHead>
                   <TableHead>{isZh ? "外链属性" : "Link"}</TableHead>
                   <TableHead className="text-right">{isZh ? "提交入口" : "Submit"}</TableHead>
                 </TableRow>
@@ -471,6 +549,9 @@ export default function DirectoryFinderToolPage() {
                             <div>
                               <div className="font-medium">{d.name}</div>
                               <div className="text-xs font-mono text-muted-foreground">{d.url.replace("https://", "")}</div>
+                              <div className="text-[11px] text-muted-foreground lg:hidden">
+                                {isZh ? `基线 ${d.lastVerified}` : `Baseline ${d.lastVerified}`}
+                              </div>
                             </div>
                           </div>
                         ) : (
@@ -505,6 +586,9 @@ export default function DirectoryFinderToolPage() {
                       </TableCell>
                       <TableCell className="hidden md:table-cell text-xs text-muted-foreground">
                         {formatSlaLabel(d.approvalSla, isZh)}
+                      </TableCell>
+                      <TableCell className="hidden lg:table-cell font-mono text-xs text-muted-foreground">
+                        {d.lastVerified}
                       </TableCell>
                       <TableCell>
                         <Badge variant={d.linkType === "dofollow" ? "default" : "secondary"} className="text-xs">

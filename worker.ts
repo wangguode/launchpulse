@@ -12,6 +12,28 @@
 import { campaignSlug, channelUrl, isChannel, parseSafePublicHttpsUrl, parseLandingPage } from "./src/lib/channel-links";
 import { REVOKE_ORDERS_SQL, revokeStatusForEvent } from "./src/lib/billing-revoke";
 import {
+  CRON_RUNS_INDEX_SQL,
+  CRON_RUNS_TABLE_SQL,
+  formatCronDigestLines,
+  sanitizeCronError,
+  type CronRunRecord,
+} from "./src/lib/cron-runs";
+import {
+  CRON_RADAR_FETCH_BUDGET,
+  CRON_RADAR_MAX_MONITORS,
+  collectMonitorKeywords,
+  devtoCronArticlesUrl,
+  githubCronSearchUrl,
+  hnCronSearchUrl,
+  parseDevtoCronArticles,
+  parseGithubCronIssues,
+  parseHnCronHits,
+  parseMonitorSources,
+  planMonitorFetches,
+  rotatePaidMonitors,
+  type CronRadarLead,
+} from "./src/lib/radar-cron";
+import {
   handleAutofillBrandKit,
   handleDeepLiveScan,
   handleGenerateRadarReply,
@@ -732,6 +754,8 @@ async function ensureEmailOutboxTable(env: Env): Promise<void> {
         PRIMARY KEY (app_key, plan_key)
       )`
     ).run();
+    await env.DB.prepare(CRON_RUNS_TABLE_SQL).run();
+    await env.DB.prepare(CRON_RUNS_INDEX_SQL).run();
     try {
       await env.DB.prepare(
         `ALTER TABLE customers_orders ADD COLUMN email_sent INTEGER NOT NULL DEFAULT 0`
@@ -2768,6 +2792,7 @@ async function runIndexingCheck(env: Env): Promise<{ lines: string[]; data: Reco
       `${pulseOrigin}/tools/directory-finder`,
       `${pulseOrigin}/tools/channel-links`,
       `${pulseOrigin}/tools/aeo-checker`,
+      `${pulseOrigin}/changelog`,
     ]).catch(() => null),
   ]);
 
@@ -2821,6 +2846,225 @@ async function runIndexingCheck(env: Env): Promise<{ lines: string[]; data: Reco
   return {
     lines,
     data: { relief, pulse, uaRows, searchReferred7d: Number(searchRefRows[0]?.cnt || 0), refRows, utmRows, checkoutRows },
+  };
+}
+
+async function ensureCronRunsTable(env: Env): Promise<void> {
+  if (!env.DB) return;
+  await env.DB.prepare(CRON_RUNS_TABLE_SQL).run();
+  await env.DB.prepare(CRON_RUNS_INDEX_SQL).run();
+}
+
+async function recordCronRun(
+  env: Env,
+  jobName: string,
+  startedAt: string,
+  status: "ok" | "error" | "skipped",
+  summary: Record<string, unknown>,
+  errorMessage = ""
+): Promise<void> {
+  if (!env.DB) return;
+  try {
+    await ensureCronRunsTable(env);
+    await env.DB.prepare(
+      `INSERT INTO cron_runs (job_name, started_at, finished_at, status, summary_json, error_message)
+       VALUES (?1, ?2, datetime('now'), ?3, ?4, ?5)`
+    )
+      .bind(jobName, startedAt, status, JSON.stringify(summary), errorMessage.slice(0, 500))
+      .run();
+  } catch {
+    // Observability must never break the nightly job.
+  }
+}
+
+async function runCronStep<T>(
+  env: Env,
+  jobName: string,
+  fallback: T,
+  fn: () => Promise<T>
+): Promise<{ value: T; record: CronRunRecord }> {
+  const startedAt = new Date().toISOString();
+  try {
+    const value = await fn();
+    const summary =
+      value && typeof value === "object" && !Array.isArray(value)
+        ? (value as Record<string, unknown>)
+        : { result: String(value) };
+    await recordCronRun(env, jobName, startedAt, "ok", summary);
+    return {
+      value,
+      record: { job_name: jobName, status: "ok", summary_json: JSON.stringify(summary), error_message: "" },
+    };
+  } catch (error) {
+    const errorMessage = sanitizeCronError(error);
+    await recordCronRun(env, jobName, startedAt, "error", {}, errorMessage);
+    return {
+      value: fallback,
+      record: { job_name: jobName, status: "error", summary_json: "{}", error_message: errorMessage },
+    };
+  }
+}
+
+async function persistCronRadarLead(
+  env: Env,
+  monitor: { campaign_id: number; user_email: string; slug: string },
+  lead: CronRadarLead
+): Promise<void> {
+  if (!env.DB) return;
+  await env.DB.prepare(
+    `INSERT OR IGNORE INTO radar_deliveries (customer_email, slug, lead_id, source, community, title, excerpt, url, lead_status)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'new')`
+  )
+    .bind(
+      monitor.user_email,
+      monitor.slug,
+      lead.externalId,
+      lead.source,
+      lead.community,
+      lead.title.slice(0, 120),
+      lead.excerpt,
+      lead.url
+    )
+    .run();
+  await env.DB.prepare(
+    `INSERT OR IGNORE INTO radar_leads (
+       campaign_id, user_email, external_id, source, community, author, title, excerpt, url,
+       intent_type, intent_score, status, posted_at
+     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'buying', 90, 'new', date('now'))`
+  )
+    .bind(
+      monitor.campaign_id,
+      monitor.user_email,
+      lead.externalId,
+      lead.source,
+      lead.community,
+      lead.author,
+      lead.title,
+      lead.excerpt,
+      lead.url
+    )
+    .run();
+}
+
+async function fetchCronRadarLeads(
+  source: "hn" | "github" | "devto",
+  keyword: string,
+  cutoffSec: number
+): Promise<CronRadarLead[]> {
+  if (source === "hn") {
+    const hnRes = await fetch(hnCronSearchUrl(keyword, cutoffSec));
+    if (!hnRes.ok) return [];
+    const hnData = (await hnRes.json()) as { hits?: Array<Record<string, unknown>> };
+    return parseHnCronHits((hnData.hits || []) as Parameters<typeof parseHnCronHits>[0]);
+  }
+  if (source === "github") {
+    const ghRes = await fetch(githubCronSearchUrl(keyword), {
+      headers: { Accept: "application/vnd.github+json", "User-Agent": "LaunchPulseRadarV4/1.0" },
+    });
+    if (!ghRes.ok) return [];
+    const ghData = (await ghRes.json()) as { items?: Array<Record<string, unknown>> };
+    return parseGithubCronIssues((ghData.items || []) as Parameters<typeof parseGithubCronIssues>[0]);
+  }
+  const tag = keyword.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 24) || "saas";
+  const devRes = await fetch(devtoCronArticlesUrl(keyword));
+  if (!devRes.ok) return [];
+  const items = (await devRes.json()) as Array<Record<string, unknown>>;
+  return parseDevtoCronArticles(items as Parameters<typeof parseDevtoCronArticles>[0], tag);
+}
+
+async function runScheduledBuyerRadar(env: Env): Promise<{
+  monitorsAvailable: number;
+  monitorsScanned: number;
+  leadsInserted: number;
+  fetchesUsed: number;
+  sourceHits: string;
+}> {
+  if (!env.DB) {
+    return { monitorsAvailable: 0, monitorsScanned: 0, leadsInserted: 0, fetchesUsed: 0, sourceHits: "" };
+  }
+
+  const monitors = await env.DB.prepare(
+    `SELECT m.campaign_id, m.user_email, m.keywords_json, m.competitors_json, m.sources_json, m.last_scanned_at, c.slug
+     FROM radar_monitors m
+     JOIN campaigns c ON c.id = m.campaign_id
+     WHERE m.daily_digest_enabled = 1
+       AND EXISTS (
+         SELECT 1 FROM customers_orders o
+         WHERE o.customer_email = m.user_email AND o.status = 'active' AND o.plan IN ('radar', 'dfy')
+       )
+     ORDER BY COALESCE(m.last_scanned_at, '') ASC`
+  ).all<{
+    campaign_id: number;
+    user_email: string;
+    keywords_json: string;
+    competitors_json: string;
+    sources_json: string;
+    last_scanned_at?: string;
+    slug: string;
+  }>();
+
+  const available = monitors.results || [];
+  const rotated = rotatePaidMonitors(available, CRON_RADAR_MAX_MONITORS);
+  let fetchesUsed = 0;
+  let leadsInserted = 0;
+  let monitorsScanned = 0;
+  const sourceHits = new Set<string>();
+  const cutoffSec = Math.floor(Date.now() / 1000) - 48 * 3600;
+
+  for (const mon of rotated) {
+    const remaining = CRON_RADAR_FETCH_BUDGET - fetchesUsed;
+    if (remaining <= 0) break;
+    const keywords = collectMonitorKeywords({
+      keywordsJson: mon.keywords_json,
+      competitorsJson: mon.competitors_json,
+      slug: mon.slug,
+    });
+    if (keywords.length === 0) continue;
+    const keyword = keywords[0];
+    const sources = planMonitorFetches(parseMonitorSources(mon.sources_json), remaining);
+    const freshLines: string[] = [];
+
+    for (const source of sources) {
+      try {
+        fetchesUsed += 1;
+        const leads = await fetchCronRadarLeads(source, keyword, cutoffSec);
+        for (const lead of leads) {
+          await persistCronRadarLead(env, mon, lead);
+          leadsInserted += 1;
+          sourceHits.add(lead.source);
+          freshLines.push(`• [${lead.source} / ${keyword}] ${lead.title}\n  ${lead.url}`);
+        }
+      } catch {
+        // Keep scanning remaining sources for this monitor.
+      }
+    }
+
+    await env.DB.prepare(`UPDATE radar_monitors SET last_scanned_at = datetime('now') WHERE campaign_id = ?1`)
+      .bind(mon.campaign_id)
+      .run();
+    monitorsScanned += 1;
+
+    if (freshLines.length > 0) {
+      await sendResendEmail(env, {
+        to: mon.user_email,
+        subject: `LaunchPulse Daily Radar: ${freshLines.length} fresh buyer threads for ${mon.slug}`,
+        text: [
+          `Here are today's latest developer discussions matching your monitored keywords across Hacker News, GitHub, and DEV.to:`,
+          "",
+          ...freshLines.slice(0, 8),
+          "",
+          `Open your workspace: https://pulse.statementflow.win/dashboard`,
+        ].join("\n"),
+      });
+    }
+  }
+
+  return {
+    monitorsAvailable: available.length,
+    monitorsScanned,
+    leadsInserted,
+    fetchesUsed,
+    sourceHits: Array.from(sourceHits).join(",") || "none",
   };
 }
 
@@ -3813,33 +4057,42 @@ export default {
    * 每日 UTC 13:00（北京时间 21:00）全自动闭环巡检（严格控制外部 fetch 总数 <= 36 次，彻底规避 Cloudflare Workers 50 次子请求熔断）：
    * 1. 优先消费共享 D1 email_outbox 待发队列（上限 5 次）
    * 2. 优先抓取最新 Show HN 首发项目（上限 3 个新站 <= 16 次）并立即执行黄金窗口自动外呼（上限 3 封 <= 6 次）
-   * 3. 扫描活跃付费客户买家雷达（EXISTS 去重，上限 2 个项目 <= 6 次）
+   * 3. 轮询活跃付费客户买家雷达（HN + GitHub + DEV.to，按 last_scanned_at 轮转）
    * 4. 轮询最久未检的 4 条外链健康度（<= 4 次）
    * 5. 发送三系统聚合 CEO 经营日报（1 次）
+   * 每一步写入 cron_runs，失败不再静默吞掉。
    */
   async scheduled(_event: unknown, env: Env): Promise<void> {
     if (!env.DB) return;
-    try {
-      await flushSharedEmailOutbox(env, 5);
-    } catch {
-      // ignore
-    }
+    await ensureCronRunsTable(env);
+    const cronRecords: CronRunRecord[] = [];
+
+    const outboxStep = await runCronStep(env, "email_outbox_flush", { sent: 0 }, async () => {
+      const sent = await flushSharedEmailOutbox(env, 5);
+      return { sent };
+    });
+    cronRecords.push(outboxStep.record);
 
     // 2. 自动抓取当日最新 Show HN 首发 SaaS 站点入池（严格控量 3 站，留足发信配额）
-    let hnHarvest = { scanned: 0, withEmail: 0, items: [] as Array<{ domain: string; email: string; score: number; auditUrl: string }> };
-    try {
-      hnHarvest = await harvestDailyShowHnLaunches(env, 3);
-    } catch {
-      // ignore
-    }
+    const harvestFallback = {
+      scanned: 0,
+      withEmail: 0,
+      items: [] as Array<{ domain: string; email: string; score: number; auditUrl: string }>,
+    };
+    const harvestStep = await runCronStep(env, "show_hn_harvest", harvestFallback, async () => {
+      return harvestDailyShowHnLaunches(env, 3);
+    });
+    cronRecords.push(harvestStep.record);
+    const hnHarvest = harvestStep.value;
 
     // 3. 黄金首发窗口改为“仅入池+日报人工精筛”，不再盲目全自动发通用模板冷邮件（避免群发感拉低打开率与域名信誉）
     // 注：高意向收银台弃单挽回（下方 3b）与每日人工精编入库队列（上方 1. flushSharedEmailOutbox）保持全自动发出
     const autoOutreachSent = 0;
 
     // 3b. 收银台弃单自动温和挽回（扫描过去 1h~48h 填了邮箱但未完成付款的 checkout_intents，每轮上限 2 封严控子请求配额）
-    try {
-      const abandoned = await env.DB.prepare(
+    const abandonStep = await runCronStep(env, "abandoned_checkout_recovery", { recovered: 0 }, async () => {
+      let recovered = 0;
+      const abandoned = await env.DB!.prepare(
         `SELECT ci.work_email, ci.target_url, ci.plan
          FROM checkout_intents ci
          WHERE ci.created_at <= datetime('now', '-1 hour')
@@ -3883,8 +4136,9 @@ export default {
           ].join("\n"),
         });
         if (recOk) {
+          recovered += 1;
           const recSlug = `abandon-${abEmail.replace(/[^a-z0-9]/gi, "-").slice(0, 48)}`;
-          await env.DB.prepare(
+          await env.DB!.prepare(
             `INSERT INTO outreach_logs (slug, recipient_email, channel, sent_at, last_event_at, last_event_type, follow_up_status)
              VALUES (?1, ?2, 'abandon_recovery', datetime('now'), datetime('now'), 'abandoned_checkout_recovery', 'sent')
              ON CONFLICT(slug) DO UPDATE SET last_event_at = datetime('now'), last_event_type = 'abandoned_checkout_recovery', follow_up_status = 'sent'`
@@ -3893,132 +4147,39 @@ export default {
             .run();
         }
       }
-    } catch {
-      // 弃单挽回异常不影响后续定时步骤
-    }
+      return { recovered };
+    });
+    cronRecords.push(abandonStep.record);
 
-    // 4. 扫描开启每日监控的付费订阅客户（使用 EXISTS 去重防止多订单客户收到重复邮件）
-    try {
-      const monitors = await env.DB.prepare(
-        `SELECT m.campaign_id, m.user_email, m.keywords_json, m.competitors_json, c.slug
-         FROM radar_monitors m
-         JOIN campaigns c ON c.id = m.campaign_id
-         WHERE m.daily_digest_enabled = 1
-           AND EXISTS (
-             SELECT 1 FROM customers_orders o
-             WHERE o.customer_email = m.user_email AND o.status = 'active' AND o.plan IN ('radar', 'dfy')
-           )
-         ORDER BY COALESCE(m.last_scanned_at, '') ASC
-         LIMIT 2`
-      ).all<{
-        campaign_id: number;
-        user_email: string;
-        keywords_json: string;
-        competitors_json: string;
-        slug: string;
-      }>();
-
-      for (const mon of monitors.results || []) {
-        let kwList: string[] = [];
-        try {
-          const parsedKw = JSON.parse(mon.keywords_json || "[]");
-          const parsedComp = JSON.parse(mon.competitors_json || "[]");
-          kwList = [...(Array.isArray(parsedKw) ? parsedKw : []), ...(Array.isArray(parsedComp) ? parsedComp : [])]
-            .map((s) => String(s).trim())
-            .filter(Boolean)
-            .slice(0, 2);
-        } catch {
-          kwList = [];
-        }
-        if (kwList.length === 0 && mon.slug) kwList = [mon.slug.split("-")[0]];
-        if (kwList.length === 0) continue;
-
-        const freshLines: string[] = [];
-        const cutoffSec = Math.floor(Date.now() / 1000) - 48 * 3600;
-        for (const kw of kwList) {
-          try {
-            const hnRes = await fetch(
-              `https://hn.algolia.com/api/v1/search_by_date?query=${encodeURIComponent(
-                kw
-              )}&tags=comment&numericFilters=created_at_i>${cutoffSec}&hitsPerPage=4`
-            );
-            if (!hnRes.ok) continue;
-            const hnData = (await hnRes.json()) as {
-              hits?: Array<{
-                objectID: string;
-                author?: string;
-                story_title?: string;
-                title?: string;
-                comment_text?: string;
-              }>;
-            };
-            for (const hit of hnData.hits || []) {
-              const title = cleanEntities(hit.story_title || hit.title || "");
-              if (!title || /^\[dead\]|^show hn:|who is hiring/i.test(title)) continue;
-              const leadUrl = `https://news.ycombinator.com/item?id=${hit.objectID}`;
-              const excerpt = cleanEntities(hit.comment_text || title).slice(0, 150);
-              await env.DB.prepare(
-                `INSERT OR IGNORE INTO radar_deliveries (customer_email, slug, lead_id, source, community, title, excerpt, url, lead_status)
-                 VALUES (?1, ?2, ?3, 'Hacker News', 'HN Daily Radar', ?4, ?5, ?6, 'new')`
-              )
-                .bind(mon.user_email, mon.slug, `hn-${hit.objectID}`, title.slice(0, 120), excerpt, leadUrl)
-                .run();
-              await env.DB.prepare(
-                `INSERT OR IGNORE INTO radar_leads (
-                   campaign_id, user_email, external_id, source, community, author, title, excerpt, url,
-                   intent_type, intent_score, status, posted_at
-                 ) VALUES (?1, ?2, ?3, 'Hacker News', 'HN Daily Radar', ?4, ?5, ?6, ?7, 'buying', 90, 'new', date('now'))`
-              )
-                .bind(mon.campaign_id, mon.user_email, `hn-${hit.objectID}`, `@${hit.author || "hn_dev"}`, title.slice(0, 140), excerpt, leadUrl)
-                .run();
-              freshLines.push(`• [${kw}] ${title}\n  ${leadUrl}`);
-            }
-          } catch {
-            // ignore single keyword timeout
-          }
-        }
-        await env.DB.prepare(`UPDATE radar_monitors SET last_scanned_at = datetime('now') WHERE campaign_id = ?1`)
-          .bind(mon.campaign_id)
-          .run();
-
-        if (freshLines.length > 0) {
-          await sendResendEmail(env, {
-            to: mon.user_email,
-            subject: `LaunchPulse Daily Radar: ${freshLines.length} fresh buyer threads for ${mon.slug}`,
-            text: [
-              `Here are today's latest developer discussions matching your monitored keywords:`,
-              "",
-              ...freshLines.slice(0, 8),
-              "",
-              `Open your workspace: https://pulse.statementflow.win/dashboard`,
-            ].join("\n"),
-          });
-        }
-      }
-    } catch {
-      // ignore
-    }
+    const radarFallback = {
+      monitorsAvailable: 0,
+      monitorsScanned: 0,
+      leadsInserted: 0,
+      fetchesUsed: 0,
+      sourceHits: "",
+    };
+    const radarStep = await runCronStep(env, "buyer_radar", radarFallback, () => runScheduledBuyerRadar(env));
+    cronRecords.push(radarStep.record);
 
     // 5. 轮询最久未检的 4 条已收录外链（严格将外链验活放在发信之后，绝不挤占核心发信子请求配额）
-    let backlinkSummary = { checked: 0, verifiedLive: 0, dofollowCount: 0 };
-    try {
-      backlinkSummary = await runBacklinkHealthCheck(env, "", 4);
-    } catch {
-      // ignore
-    }
+    const backlinkFallback = { checked: 0, verifiedLive: 0, dofollowCount: 0 };
+    const backlinkStep = await runCronStep(env, "backlink_health", backlinkFallback, () =>
+      runBacklinkHealthCheck(env, "", 4)
+    );
+    cronRecords.push(backlinkStep.record);
+    const backlinkSummary = backlinkStep.value;
 
     // 3b. 只读搜索收录检查（失败不影响日报发送）
-    let indexingLines: string[] = [`   • Indexing check failed to run this time.`];
-    try {
-      indexingLines = (
-        await Promise.race([
-          runIndexingCheck(env),
-          new Promise<never>((_, reject) => setTimeout(() => reject(new Error("indexing check timeout")), 25000)),
-        ])
-      ).lines;
-    } catch {
-      // ignore
-    }
+    const indexingFallback = { lines: [`   • Indexing check failed to run this time.`], sampled: 0 };
+    const indexingStep = await runCronStep(env, "indexing_check", indexingFallback, async () => {
+      const result = await Promise.race([
+        runIndexingCheck(env),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error("indexing check timeout")), 25000)),
+      ]);
+      return { lines: result.lines, sampled: result.lines.length };
+    });
+    cronRecords.push(indexingStep.record);
+    const indexingLines = indexingStep.value.lines;
 
     // 4. 每日四系统（A1+A2+B+D）统一全自动 CEO 经营日报（含当日自动捕获的 Show HN 新站与 Plan D $10k+ CPL 线索）
     try {
@@ -4094,11 +4255,31 @@ export default {
           `4. Auto-Harvested Show HN Founder Leads (Today: ${hnHarvest.scanned} scanned, ${hnHarvest.withEmail} with email, ${autoOutreachSent} auto-emailed via hello@mail.statementflow.win):`,
           ...(hnLeadLines.length > 0 ? hnLeadLines : [`   • No new un-scanned Show HN domains in this window.`]),
           ``,
+          `5. Nightly cron_runs (failures are recorded instead of swallowed):`,
+          ...formatCronDigestLines(cronRecords),
+          ``,
           `Admin Console: https://pulse.statementflow.win/admin`,
         ].join("\n"),
       });
-    } catch {
-      // ignore
+      cronRecords.push({
+        job_name: "daily_digest",
+        status: "ok",
+        summary_json: JSON.stringify({ orders: total24hOrders, revenueUsd: total24hRev }),
+        error_message: "",
+      });
+      await recordCronRun(env, "daily_digest", new Date().toISOString(), "ok", {
+        orders: total24hOrders,
+        revenueUsd: total24hRev,
+      });
+    } catch (error) {
+      const errorMessage = sanitizeCronError(error);
+      cronRecords.push({
+        job_name: "daily_digest",
+        status: "error",
+        summary_json: "{}",
+        error_message: errorMessage,
+      });
+      await recordCronRun(env, "daily_digest", new Date().toISOString(), "error", {}, errorMessage);
     }
   },
 };

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
 import {
@@ -12,6 +12,7 @@ import {
 import { useI18n } from "@/components/I18nProvider";
 import BrandMark from "@/components/BrandMark";
 import LangSwitcher from "@/components/LangSwitcher";
+import ShareDiagnosticCard from "@/components/ShareDiagnosticCard";
 import { ThemeModeToggle } from "@/components/themes/theme-mode-toggle";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,6 +20,7 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { Separator } from "@/components/ui/separator";
+import { aeoSharePath, aeoShareUrl, parseAeoShareSearch } from "@/lib/diagnostic-share";
 
 interface AeoScanPayload {
   domain: string;
@@ -62,6 +64,7 @@ export default function AeoCheckerToolPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [resData, setResData] = useState<AeoScanPayload | null>(null);
+  const [copiedShare, setCopiedShare] = useState(false);
 
   const runCheck = async (target: string) => {
     const cleaned = target.trim();
@@ -82,12 +85,37 @@ export default function AeoCheckerToolPage() {
         toast.error(msg);
       } else {
         setResData(json);
+        window.history.replaceState({}, "", aeoSharePath(json.domain));
         toast.success(isZh ? `${json.domain} 12 项体检完成：${json.score}/100` : `Audit complete: ${json.score}/100`);
       }
     } catch {
       setError(isZh ? "网络异常，请稍后重试。" : "Network error.");
     } finally {
       setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    const domain = parseAeoShareSearch(window.location.search);
+    if (!domain) return;
+    const target = `https://${domain}`;
+    setUrl(target);
+    void runCheck(target);
+    // Shared diagnostic links should re-run the live audit once on load.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const shareUrl = resData ? aeoShareUrl(resData.domain) : "";
+
+  const handleCopyShare = async () => {
+    if (!shareUrl) return;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedShare(true);
+      window.setTimeout(() => setCopiedShare(false), 1600);
+      toast.success(isZh ? "诊断链接已复制" : "Diagnostic link copied");
+    } catch {
+      toast.error(isZh ? "复制失败，请手动选择链接" : "Copy failed — select the URL manually");
     }
   };
 
@@ -110,8 +138,8 @@ export default function AeoCheckerToolPage() {
               </div>
               <span>LaunchPulse</span>
             </Link>
-            <span className="text-muted-foreground opacity-50">/</span>
-            <span className="text-muted-foreground truncate">{isZh ? "AEO 可见度体检" : "AEO Checker"}</span>
+            <span className="hidden text-muted-foreground opacity-50 sm:inline">/</span>
+            <span className="hidden text-muted-foreground truncate sm:inline">{isZh ? "AEO 可见度体检" : "AEO Checker"}</span>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
@@ -121,17 +149,17 @@ export default function AeoCheckerToolPage() {
             </Button>
             <LangSwitcher />
             <ThemeModeToggle />
-            <Button size="sm" render={<Link href="/dashboard?sample=1" />}>
-              {isZh ? "进入指挥台" : "Console"}
+            <Button size="sm" className="px-2 sm:px-3" render={<Link href="/dashboard?sample=1" />}>
+              {isZh ? "指挥台" : "Console"}
             </Button>
           </div>
         </header>
       </div>
 
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6">
-        <div className="grid lg:grid-cols-12 gap-6 items-start">
+        <div className="grid min-w-0 lg:grid-cols-12 gap-6 items-start">
           {/* 左栏：输入与问题列表 */}
-          <Card className="lg:col-span-6">
+          <Card className="min-w-0 lg:col-span-6">
             <CardHeader>
               <CardTitle className="text-xl">
                 {isZh ? "ChatGPT 与 Perplexity 能搜到你的产品吗？" : "Will ChatGPT & Perplexity cite your SaaS?"}
@@ -237,7 +265,7 @@ export default function AeoCheckerToolPage() {
           </Card>
 
           {/* 右栏：总分与爬虫矩阵 */}
-          <div className="lg:col-span-6 space-y-4">
+          <div className="min-w-0 lg:col-span-6 space-y-4">
             <Card>
               <CardHeader>
                 <CardDescription>
@@ -319,6 +347,41 @@ export default function AeoCheckerToolPage() {
                 </div>
               </CardContent>
             </Card>
+
+            {resData && (
+              <ShareDiagnosticCard
+                title={isZh ? `${resData.domain} 可公开分享的诊断卡` : `${resData.domain} shareable diagnostic card`}
+                description={
+                  isZh
+                    ? "打开此链接会重新跑一遍只读体检，分数以当时实测为准。"
+                    : "Opening this link re-runs the live read-only audit. The score is whatever the site returns at that time."
+                }
+                shareUrl={shareUrl}
+                copied={copiedShare}
+                copyLabel={isZh ? "复制诊断链接" : "Copy diagnostic link"}
+                copiedLabel={isZh ? "已复制" : "Copied"}
+                onCopy={() => void handleCopyShare()}
+              >
+                <div className="grid grid-cols-2 gap-2 text-sm tabular-nums sm:grid-cols-4">
+                  <div className="rounded-lg border bg-muted/30 p-2.5">
+                    <p className="text-[11px] text-muted-foreground">{isZh ? "总分" : "Score"}</p>
+                    <p className="font-mono text-lg font-semibold">{resData.score}/100</p>
+                  </div>
+                  <div className="rounded-lg border bg-muted/30 p-2.5">
+                    <p className="text-[11px] text-muted-foreground">AEO</p>
+                    <p className="font-mono text-lg font-semibold">{resData.subScores.aeo}</p>
+                  </div>
+                  <div className="rounded-lg border bg-muted/30 p-2.5">
+                    <p className="text-[11px] text-muted-foreground">{isZh ? "待优化" : "Findings"}</p>
+                    <p className="font-mono text-lg font-semibold">{resData.leaks.length}</p>
+                  </div>
+                  <div className="rounded-lg border bg-muted/30 p-2.5">
+                    <p className="text-[11px] text-muted-foreground">llms.txt</p>
+                    <p className="font-mono text-lg font-semibold">{resData.diagnostics.llmsTxt.exists ? "yes" : "no"}</p>
+                  </div>
+                </div>
+              </ShareDiagnosticCard>
+            )}
 
             {resData && (
               <Card>
