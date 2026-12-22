@@ -79,14 +79,18 @@ export function parseDirectoryShareSearch(search: string): DirectoryShareFilters
   };
 }
 
-export function directorySharePath(filters: Partial<DirectoryShareFilters> = {}): string {
+export function directoryShareSearch(filters: Partial<DirectoryShareFilters> = {}): string {
   const params = new URLSearchParams();
   const query = (filters.query || "").trim();
   if (query) params.set("q", query);
   if (filters.category && filters.category !== "all") params.set("category", filters.category);
   if (filters.dofollow) params.set("dofollow", "1");
   if (filters.minDr && filters.minDr > 0) params.set("minDr", String(filters.minDr));
-  const qs = params.toString();
+  return params.toString();
+}
+
+export function directorySharePath(filters: Partial<DirectoryShareFilters> = {}): string {
+  const qs = directoryShareSearch(filters);
   return qs ? `/tools/directory-finder?${qs}` : "/tools/directory-finder";
 }
 

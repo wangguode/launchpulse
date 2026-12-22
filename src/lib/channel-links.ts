@@ -64,11 +64,36 @@ export function validPlacement(value: string) {
   return /^[\p{L}\p{N}_. -]{0,48}$/u.test(value);
 }
 
+// Keep landing paths, query strings and Finder filters out of the server request.
+export function channelDraftHash(destination: string, medium: typeof CHANNELS[number], placement: string, finder: string | null = null) {
+  const landing = parseLandingPage(destination);
+  if (!landing || !validPlacement(placement)) return "";
+  landing.searchParams.delete("lp_ref");
+  const params = new URLSearchParams({ destination: landing.href, medium, placement });
+  if (finder !== null) params.set("finder", finder);
+  return `#${params}`;
+}
+
+export function parseChannelDraft(hash: string) {
+  const params = new URLSearchParams(hash.replace(/^#/, ""));
+  const landing = parseLandingPage(params.get("destination") ?? "");
+  const medium = params.get("medium");
+  const placement = (params.get("placement") ?? "").trim();
+  if (!landing || !isChannel(medium) || !validPlacement(placement)) return null;
+  landing.searchParams.delete("lp_ref");
+  return { destination: landing.href, medium, placement, finder: params.get("finder") };
+}
+
 // Direct links never borrow a pixel reference. Only a persisted redirect can issue lp_ref.
 export function channelUrl(destination: string, channel: string, content = "", code = "") {
   const url = parseLandingPage(destination);
   if (!url || !validPlacement(content)) return "";
   const params = url.searchParams;
+  // Bare /r/<code> links have no ref override. Only reuse a saved LaunchPulse placement.
+  if (code && !content && params.get("utm_source") === "launchpulse" && params.get("utm_medium") === channel) {
+    const saved = params.get("utm_content") || "";
+    if (validPlacement(saved)) content = saved;
+  }
   params.set("utm_source", "launchpulse");
   params.set("utm_medium", channel);
   params.set("utm_campaign", campaignSlug(url));

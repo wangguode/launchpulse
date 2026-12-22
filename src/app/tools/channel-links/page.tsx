@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
-  IconArrowRight, IconChartBar, IconCheck, IconCircles,
+  IconArrowLeft, IconArrowRight, IconChartBar, IconCheck, IconCircles,
   IconExternalLink, IconGridDots, IconLink, IconMessages, IconSearch, IconShare,
 } from "@tabler/icons-react";
 import { useI18n } from "@/components/I18nProvider";
@@ -13,10 +13,12 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { CHANNELS, channelUrl, validPlacement, parseLandingPage, campaignSlug } from "@/lib/channel-links";
+import { CHANNELS, channelDraftHash, parseChannelDraft, channelUrl, validPlacement, parseLandingPage, campaignSlug } from "@/lib/channel-links";
+import { type DirectoryShareFilters, directorySharePath, directoryShareSearch, parseDirectoryShareSearch } from "@/lib/diagnostic-share";
 import { loginHref } from "@/lib/safe-next";
 import { getSiteOrigin } from "@/lib/console-ledger";
 
+const pendingDraftKey = "launchpulse:pending-channel-link";
 const preset = "https://statementflow.win/";
 const options = {
   directory: { icon: IconGridDots, en: "Directory", zh: "目录", sites: ["producthunt", "betalist", "alternativeto"] },
@@ -32,16 +34,43 @@ export default function ChannelLinksPage() {
   const [destination, setDestination] = useState(preset);
   const [medium, setMedium] = useState<typeof CHANNELS[number]>("directory");
   const [placement, setPlacement] = useState("");
-  const [trackedUrl, setTrackedUrl] = useState("");
+  const [finder, setFinder] = useState<DirectoryShareFilters | null>(null);
+  const [tracked, setTracked] = useState<{ direct: string; short: string }>();
+  const pendingSave = useRef("");
   const [trackError, setTrackError] = useState("");
   const [tracking, setTracking] = useState(false);
   const [signedIn, setSignedIn] = useState(false);
   useEffect(() => {
-    // Dashboard handoff: only the project origin, never an account ID or query string.
-    const hashSite = parseLandingPage(new URLSearchParams(window.location.hash.slice(1)).get("site") ?? "");
-    const querySite = parseLandingPage(new URLSearchParams(window.location.search).get("url") ?? "");
-    const site = hashSite || querySite;
-    if (site) setDestination(`${site.origin}/`);
+    const query = new URLSearchParams(window.location.search);
+    const hash = window.location.hash;
+    let draft = parseChannelDraft(hash);
+    // A public URL is never sufficient to save. Consume the same-tab draft once.
+    if (query.get("save") === "1") {
+      let pending = "";
+      try {
+        pending = sessionStorage.getItem(pendingDraftKey) || "";
+        sessionStorage.removeItem(pendingDraftKey);
+      } catch {
+        pending = ""; // Storage blocked: leave the builder usable without auto-saving.
+      }
+      const restored = parseChannelDraft(pending);
+      if (restored) {
+        draft = restored;
+        pendingSave.current = channelUrl(restored.destination, restored.medium, restored.placement);
+      }
+      window.history.replaceState(window.history.state, "", `${window.location.pathname}${restored ? pending : hash}`);
+    }
+    if (draft) {
+      setDestination(draft.destination);
+      setMedium(draft.medium);
+      setPlacement(draft.placement);
+      if (draft.finder !== null) setFinder(parseDirectoryShareSearch(draft.finder));
+    } else {
+      // Legacy dashboard handoff accepts only the project origin.
+      const site = parseLandingPage(new URLSearchParams(hash.slice(1)).get("site") ?? "")
+        || parseLandingPage(query.get("url") ?? "");
+      if (site) setDestination(`${site.origin}/`);
+    }
     void fetch("/api/auth/me")
       .then((r) => r.json())
       .then((d: { authenticated?: boolean }) => setSignedIn(Boolean(d.authenticated)))
@@ -58,20 +87,23 @@ export default function ChannelLinksPage() {
       setTrackError(isZh ? "请先修正落地页和版位。" : "Correct the landing page and placement first.");
       return;
     }
+    const signIn = () => {
+      const draft = channelDraftHash(destination, medium, placement.trim(), finder && directoryShareSearch(finder));
+      try {
+        sessionStorage.setItem(pendingDraftKey, draft);
+      } catch {
+        setTrackError(isZh ? "请允许浏览器使用会话存储后重试，或先复制 UTM 直链。" : "Allow session storage to continue, or copy the direct UTM link first.");
+        return;
+      }
+      window.location.href = loginHref({ next: "/tools/channel-links?save=1", url: landing.origin });
+    };
     setTrackError("");
     setTracking(true);
     try {
       const me = (await fetch("/api/auth/me").then((r) => r.json()).catch(() => ({}))) as { authenticated?: boolean };
-      if (!me.authenticated) {
-        const next = `/tools/channel-links?save=1`;
-        window.location.href = loginHref({ next, url: landing.origin });
-        return;
-      }
+      if (!me.authenticated) return signIn();
       const overviewRes = await fetch("/api/dashboard/overview");
-      if (overviewRes.status === 401) {
-        window.location.href = loginHref({ next: "/tools/channel-links?save=1", url: landing.origin });
-        return;
-      }
+      if (overviewRes.status === 401) return signIn();
       const overview = (await overviewRes.json()) as {
         campaigns?: Array<{ id: number; target_url: string }>;
       };
@@ -100,7 +132,6 @@ export default function ChannelLinksPage() {
         }
         campaign = createdJson.campaign;
       }
-      const tagged = channelUrl(destination, medium, placement.trim());
       const linkRes = await fetch("/api/dashboard/links", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -108,14 +139,14 @@ export default function ChannelLinksPage() {
           campaignId: campaign.id,
           channel: medium,
           label: placement.trim() || `${medium} channel link`,
-          destinationUrl: tagged || landing.toString(),
+          destinationUrl: url,
         }),
       });
       const linkJson = (await linkRes.json().catch(() => ({}))) as { code?: string; error?: string };
       if (!linkRes.ok || !linkJson.code) {
         throw new Error(linkJson.error || (isZh ? "无法创建追踪短链" : "Unable to create tracked shortlink"));
       }
-      setTrackedUrl(`${getSiteOrigin()}/r/${linkJson.code}`);
+      setTracked({ direct: url, short: `${getSiteOrigin()}/r/${linkJson.code}` });
     } catch (err) {
       setTrackError(err instanceof Error ? err.message : isZh ? "保存失败，请重试" : "Unable to save. Please retry.");
     } finally {
@@ -124,16 +155,10 @@ export default function ChannelLinksPage() {
   };
 
   useEffect(() => {
-    if (!signedIn) return;
-    const sp = new URLSearchParams(window.location.search);
-    if (sp.get("save") !== "1") return;
-    const restored = parseLandingPage(sp.get("url") ?? "");
-    if (restored) setDestination(`${restored.origin}/`);
-    void saveTrackedShortlink();
-    const clean = new URL(window.location.href);
-    clean.searchParams.delete("save");
-    window.history.replaceState({}, "", `${clean.pathname}${clean.search}${clean.hash}`);
-    // Auto-save once after login handoff.
+    if (!signedIn || !pendingSave.current) return;
+    const expected = pendingSave.current;
+    pendingSave.current = "";
+    if (expected === url) void saveTrackedShortlink();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signedIn]);
 
@@ -150,6 +175,11 @@ export default function ChannelLinksPage() {
         <IconChartBar className="size-4" />{isZh ? "查看示例报表" : "Sample report"}
       </Link>
     }>
+      {finder !== null && (
+        <Link className="mb-3 inline-flex items-center gap-2 text-sm hover:underline" href={directorySharePath(finder)}>
+          <IconArrowLeft className="size-4" />{isZh ? "返回筛选后的目录" : "Back to filtered directories"}
+        </Link>
+      )}
       <h1 className="lp-display text-[28px] leading-tight sm:text-[34px]">{isZh ? "创建渠道链接" : "Channel link builder"}</h1>
       <p className="mt-2 mb-6 text-[15px] leading-relaxed text-muted-foreground">
         {isZh ? "为落地页添加 UTM 参数，在浏览器中生成直链，无需登录。" : "Add UTM tags to a landing page in your browser. No sign-in required."}
@@ -247,7 +277,7 @@ export default function ChannelLinksPage() {
             </Button>
             <Link className={buttonVariants({ variant: "outline" })} href="/dashboard?view=analytics">{isZh ? "前往归因分析" : "Open analytics"}<IconArrowRight /></Link>
           </div>
-          {trackedUrl && <ChannelLinkCopy key={trackedUrl} url={trackedUrl} isZh={isZh} />}
+          {tracked?.direct === url && <ChannelLinkCopy key={tracked.short} url={tracked.short} isZh={isZh} short />}
           {trackError && <p role="alert" className="text-[13px] text-red-700 dark:text-red-300">{trackError}</p>}
         </CardContent>
       </Card>

@@ -45,10 +45,11 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { channelUrl, parseLandingPage } from "@/lib/channel-links";
+import { channelDraftHash, channelUrl, parseLandingPage } from "@/lib/channel-links";
 import { formatCategoryLabel, formatSlaLabel } from "@/lib/console-ledger";
 import {
   directorySharePath,
+  directoryShareSearch,
   directoryShareUrl,
   parseDirectoryShareSearch,
   summarizeDirectoryShare,
@@ -194,24 +195,24 @@ export default function DirectoryFinderToolPage() {
     },
     [filtered, preparedDirectoryId, isUnlocked]
   );
-  const preparedTrackingUrl = preparedDirectory ? channelUrl(targetUrl, "directory", preparedDirectory.id) : "";
-  const copiedPreparedLink = Boolean(copiedUrl) && copiedUrl === preparedTrackingUrl;
+  const preparedDirectUrl = preparedDirectory ? channelUrl(targetUrl, "directory", preparedDirectory.id) : "";
+  const copiedPreparedLink = Boolean(copiedUrl) && copiedUrl === preparedDirectUrl;
   const preparedUrlIsValid = Boolean(parseLandingPage(targetUrl));
 
   const handleCopyPreparedLink = async () => {
-    if (!preparedTrackingUrl) {
+    if (!preparedDirectUrl) {
       toast.error(
         isZh
-          ? "先填写以 https:// 开头的官网地址，才能生成目录追踪直链"
-          : "Enter an HTTPS landing page first to generate a tracked directory URL"
+          ? "先填写以 https:// 开头的官网地址，才能生成目录 UTM 直链"
+          : "Enter an HTTPS landing page first to generate a tagged directory URL"
       );
       return;
     }
     try {
-      await navigator.clipboard.writeText(preparedTrackingUrl);
-      setCopiedUrl(preparedTrackingUrl);
-      window.setTimeout(() => setCopiedUrl((url) => url === preparedTrackingUrl ? "" : url), 1600);
-      toast.success(isZh ? "目录追踪直链已复制" : "Tracked directory URL copied");
+      await navigator.clipboard.writeText(preparedDirectUrl);
+      setCopiedUrl(preparedDirectUrl);
+      window.setTimeout(() => setCopiedUrl((url) => url === preparedDirectUrl ? "" : url), 1600);
+      toast.success(isZh ? "目录 UTM 直链已复制" : "Directory UTM URL copied");
     } catch {
       toast.error(isZh ? "复制失败，请手动选择链接" : "Copy failed — select the URL manually");
     }
@@ -225,6 +226,9 @@ export default function DirectoryFinderToolPage() {
     dofollow: onlyDofollow,
     minDr,
   };
+  const builderHash = preparedDirectory && preparedDirectUrl
+    ? channelDraftHash(targetUrl, "directory", preparedDirectory.id, directoryShareSearch(shareFilters))
+    : "";
   const shareUrl = directoryShareUrl(shareFilters);
   const shareSummary = summarizeDirectoryShare({
     total: DISTRIBUTION_DIRECTORIES.length,
@@ -463,7 +467,7 @@ export default function DirectoryFinderToolPage() {
             <div className="mx-4 mb-4 rounded-xl border border-primary/25 bg-primary/[0.04] p-4 sm:mx-5 sm:p-5">
               <div className="flex flex-col gap-1.5">
                 <div className="flex flex-wrap items-center gap-2">
-                  <Badge variant="info">{isZh ? "目录追踪" : "Directory tracking"}</Badge>
+                  <Badge variant="info">{isZh ? "目录直链" : "Directory UTM links"}</Badge>
                   <span className="text-xs text-muted-foreground">
                     {isZh ? "从下表选择目录" : "Choose a directory below"}
                   </span>
@@ -486,7 +490,7 @@ export default function DirectoryFinderToolPage() {
                     aria-invalid={Boolean(targetUrl) && !preparedUrlIsValid}
                   />
                   <p className="text-[11px] text-muted-foreground">
-                    {isZh ? "仅生成浏览器可复制的 UTM 直链，不会发送或提交任何内容。" : "Generates a copyable UTM URL only; nothing is sent or submitted."}
+                    {isZh ? "UTM 直链不计入 LaunchPulse 点击。需要统计点击？请在渠道链接工具中保存短链。" : "Direct UTM links don’t count clicks in LaunchPulse. Save a shortlink in Channel Links to track clicks."}
                   </p>
                 </div>
 
@@ -504,7 +508,7 @@ export default function DirectoryFinderToolPage() {
                 <div className="flex flex-wrap gap-2 lg:justify-end">
                   <Button type="button" variant="secondary" onClick={() => void handleCopyPreparedLink()} disabled={!preparedDirectory}>
                     {copiedPreparedLink ? <IconCheck /> : <IconCopy />}
-                    {copiedPreparedLink ? (isZh ? "已复制" : "Copied") : isZh ? "复制追踪直链" : "Copy tracked URL"}
+                    {copiedPreparedLink ? (isZh ? "已复制" : "Copied") : isZh ? "复制 UTM 直链" : "Copy UTM URL"}
                   </Button>
                   <Button
                     type="button"
@@ -517,10 +521,15 @@ export default function DirectoryFinderToolPage() {
                   </Button>
                 </div>
               </div>
-              {preparedDirectory && preparedTrackingUrl && (
-                <p className="mt-3 truncate rounded-md bg-background/55 px-2.5 py-2 font-mono text-[11px] text-muted-foreground" title={preparedTrackingUrl}>
-                  {preparedTrackingUrl}
-                </p>
+              {builderHash && (
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <p className="min-w-0 flex-[1_1_18rem] truncate rounded-md bg-background/55 px-2.5 py-2 font-mono text-[11px] text-muted-foreground" title={preparedDirectUrl}>
+                    {preparedDirectUrl}
+                  </p>
+                  <Button size="sm" variant="outline" render={<Link href={`/tools/channel-links${builderHash}`} prefetch={false} />}>
+                    {isZh ? "在渠道链接工具中编辑" : "Edit in Channel Links"} <IconArrowRight />
+                  </Button>
+                </div>
               )}
             </div>
 
