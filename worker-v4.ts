@@ -1,3 +1,4 @@
+import { fetchCronRadarLeads, qualifyRadarLead, type CronRadarLead } from "./src/lib/radar-cron";
 import { sampleReport } from "./src/lib/report-sample";
 
 /**
@@ -560,7 +561,7 @@ export async function handleDeepLiveScan(
       const hnRes = await fetch(
         `https://hn.algolia.com/api/v1/search_by_date?query=${encodeURIComponent(
           queryTerm
-        )}&tags=comment&numericFilters=created_at_i>${since45d}&hitsPerPage=24`
+        )}&tags=comment&numericFilters=created_at_i%3E${since45d}&hitsPerPage=24`
       );
       const intentRe =
         /\b(looking for|recommend|alternative|monitor|alert|expir|outage|problem|issue|broken|tool|switch|replace|better than|pain|frustrat|help|manage|automat|renew)\b/i;
@@ -1787,73 +1788,19 @@ export async function handleRunRadarScan(
       ])
     ).slice(0, 4);
 
-    const collected: Array<{
-      externalId: string;
-      source: string;
-      community: string;
-      author: string;
-      title: string;
-      excerpt: string;
-      url: string;
-      intentType: "alternative" | "pain" | "buying";
-      intentScore: number;
-      postedAt: string;
-    }> = [];
-    const seenTitle = new Set<string>();
-
-    const isExcluded = (txt: string) => {
-      const low = txt.toLowerCase();
-      if (/^show hn:|^\[dead\]|who is hiring|who wants to be hired|what are you working on/i.test(txt)) return true;
-      return excludeWords.some((w) => w && low.includes(w.toLowerCase()));
-    };
-
-    const classify = (txt: string): { intentType: "alternative" | "pain" | "buying"; score: number } => {
-      const low = txt.toLowerCase();
-      if (/\b(alternative|replace|switch from|migrate from|too expensive|pricing)\b/i.test(low)) {
-        return { intentType: "alternative", score: 95 };
-      }
-      if (/\b(looking for|recommend|any tool|what do you use|best tool|willing to pay)\b/i.test(low)) {
-        return { intentType: "buying", score: 93 };
-      }
-      return { intentType: "pain", score: 87 };
-    };
-
+    const collected: CronRadarLead[] = [];
     const cutoffSec = Math.floor(Date.now() / 1000) - 60 * 86400;
-
-    // 数据源 1：Hacker News Algolia
-    if (sources.includes("hn")) {
-      for (const q of queries.slice(0, 3)) {
+    let successfulFetches = 0;
+    let attemptedFetches = 0;
+    for (const source of ['hn', 'github', 'devto'] as const) {
+      if (!sources.includes(source)) continue;
+      for (const q of queries.slice(0, source === 'hn' ? 3 : 1)) {
+        attemptedFetches++;
         try {
-          const res = await fetch(
-            `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(q)}&tags=(story,comment)&numericFilters=created_at_i>${cutoffSec}&hitsPerPage=12`
-          );
-          if (!res.ok) continue;
-          const data = (await res.json()) as {
-            hits?: Array<{ objectID: string; author?: string; created_at?: string; story_title?: string; title?: string; comment_text?: string; story_text?: string }>;
-          };
-          for (const h of data.hits || []) {
-            const title = cleanText(h.story_title || h.title || "");
-            const excerpt = cleanText(h.comment_text || h.story_text || title);
-            if (!title || excerpt.length < 40 || isExcluded(`${title} ${excerpt}`)) continue;
-            const tk = title.toLowerCase();
-            if (seenTitle.has(tk)) continue;
-            seenTitle.add(tk);
-            const cls = classify(`${title} ${excerpt}`);
-            collected.push({
-              externalId: `hn-${h.objectID}`,
-              source: "Hacker News",
-              community: "Hacker News",
-              author: `@${h.author || "hn_dev"}`,
-              title: title.slice(0, 140),
-              excerpt: excerpt.slice(0, 220),
-              url: `https://news.ycombinator.com/item?id=${h.objectID}`,
-              intentType: cls.intentType,
-              intentScore: cls.score,
-              postedAt: (h.created_at || "").slice(0, 10),
-            });
-          }
+          collected.push(...await fetchCronRadarLeads(source, q, cutoffSec));
+          successfulFetches++;
         } catch {
-          // ignore
+          // 继续扫描其余来源，最后统一报告失败数。
         }
       }
     }
@@ -1861,6 +1808,7 @@ export async function handleRunRadarScan(
     // 数据源 1.5：Reddit 公开高意向讨论（超时保护 + 限流优雅降级）
     if (sources.includes("reddit")) {
       for (const q of queries.slice(0, 2)) {
+        attemptedFetches++;
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 5000);
         try {
@@ -1891,19 +1839,17 @@ export async function handleRunRadarScan(
               }>;
             };
           };
-          for (const child of data.data?.children || []) {
+          if (!Array.isArray(data.data?.children)) continue;
+          successfulFetches++;
+          for (const child of data.data.children) {
             const p = child.data;
-            if (!p || !p.id || p.over_18) continue;
+            if (!p || !p.id || !p.permalink || p.over_18) continue;
             const title = cleanText(p.title || "");
             const excerpt = cleanText(p.selftext || title);
-            if (!title || isExcluded(`${title} ${excerpt}`)) continue;
-            const tk = title.toLowerCase();
-            if (seenTitle.has(tk)) continue;
-            seenTitle.add(tk);
-            const cls = classify(`${title} ${excerpt}`);
+            if (!title) continue;
             const postedAt = p.created_utc
-              ? new Date(p.created_utc * 1000).toISOString().slice(0, 10)
-              : new Date().toISOString().slice(0, 10);
+              ? new Date(p.created_utc * 1000).toISOString()
+              : "";
             collected.push({
               externalId: `reddit-${p.id}`,
               source: "Reddit",
@@ -1912,8 +1858,6 @@ export async function handleRunRadarScan(
               title: title.slice(0, 140),
               excerpt: excerpt.slice(0, 220),
               url: p.permalink ? `https://www.reddit.com${p.permalink}` : "https://www.reddit.com",
-              intentType: cls.intentType,
-              intentScore: Math.min(97, cls.score + 2),
               postedAt,
             });
           }
@@ -1925,90 +1869,11 @@ export async function handleRunRadarScan(
       }
     }
 
-    // 数据源 2：GitHub Public Issues
-    if (sources.includes("github") && queries[0]) {
-      try {
-        const res = await fetch(
-          `https://api.github.com/search/issues?q=${encodeURIComponent(queries[0])}+is:issue+is:open&sort=updated&per_page=6`,
-          { headers: { Accept: "application/vnd.github+json", "User-Agent": "LaunchPulseRadarV4/1.0" } }
-        );
-        if (res.ok) {
-          const data = (await res.json()) as {
-            items?: Array<{ id: number; html_url: string; title: string; body?: string; repository_url?: string; updated_at?: string; user?: { login: string } }>;
-          };
-          for (const item of data.items || []) {
-            const title = cleanText(item.title || "");
-            const excerpt = cleanText(item.body || title);
-            if (!title || isExcluded(`${title} ${excerpt}`)) continue;
-            const tk = title.toLowerCase();
-            if (seenTitle.has(tk)) continue;
-            seenTitle.add(tk);
-            const repo = (item.repository_url || "").split("/").slice(-2).join("/");
-            const cls = classify(`${title} ${excerpt}`);
-            collected.push({
-              externalId: `gh-${item.id}`,
-              source: "GitHub",
-              community: repo || "GitHub Issues",
-              author: `@${item.user?.login || "dev"}`,
-              title: title.slice(0, 140),
-              excerpt: excerpt.slice(0, 220),
-              url: item.html_url,
-              intentType: cls.intentType,
-              intentScore: Math.min(96, cls.score + 1),
-              postedAt: (item.updated_at || "").slice(0, 10),
-            });
-          }
-        }
-      } catch {
-        // ignore rate limits
-      }
-    }
-
-    // 数据源 3：Dev.to Public Articles & Discussions
-    if (sources.includes("devto") && queries[0]) {
-      try {
-        const tag = queries[0].toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 24) || "saas";
-        const res = await fetch(`https://dev.to/api/articles?tag=${encodeURIComponent(tag)}&per_page=6`);
-        if (res.ok) {
-          const items = (await res.json()) as Array<{
-            id: number;
-            title: string;
-            description?: string;
-            url: string;
-            published_at?: string;
-            user?: { username: string };
-          }>;
-          for (const item of items || []) {
-            const title = cleanText(item.title || "");
-            const excerpt = cleanText(item.description || title);
-            if (!title || isExcluded(`${title} ${excerpt}`)) continue;
-            const tk = title.toLowerCase();
-            if (seenTitle.has(tk)) continue;
-            seenTitle.add(tk);
-            const cls = classify(`${title} ${excerpt}`);
-            collected.push({
-              externalId: `devto-${item.id}`,
-              source: "DEV.to",
-              community: `#${tag}`,
-              author: `@${item.user?.username || "builder"}`,
-              title: title.slice(0, 140),
-              excerpt: excerpt.slice(0, 220),
-              url: item.url,
-              intentType: cls.intentType,
-              intentScore: cls.score - 2,
-              postedAt: (item.published_at || "").slice(0, 10),
-            });
-          }
-        }
-      } catch {
-        // ignore
-      }
-    }
-
     // 数据源 4：Lobste.rs Active Stories
     if (sources.includes("lobsters")) {
       try {
-        const res = await fetch("https://lobste.rs/active.json");
+        attemptedFetches++;
+        const res = await fetch("https://lobste.rs/active.json", { signal: AbortSignal.timeout(5000) });
         if (res.ok) {
           const items = (await res.json()) as Array<{
             short_id: string;
@@ -2018,13 +1883,12 @@ export async function handleRunRadarScan(
             submitter_user?: string;
             tags?: string[];
           }>;
+          if (!Array.isArray(items)) throw new Error("Malformed stories");
+          successfulFetches++;
           const matchTerms = queries.join(" ").toLowerCase().split(/\s+/).filter((w) => w.length >= 3);
           for (const item of items || []) {
             const title = cleanText(item.title || "");
             if (!title || !matchTerms.some((t) => title.toLowerCase().includes(t))) continue;
-            const tk = title.toLowerCase();
-            if (seenTitle.has(tk)) continue;
-            seenTitle.add(tk);
             collected.push({
               externalId: `lobsters-${item.short_id}`,
               source: "Lobste.rs",
@@ -2033,9 +1897,7 @@ export async function handleRunRadarScan(
               title: title.slice(0, 140),
               excerpt: `Active developer discussion on Lobste.rs tagged ${(item.tags || []).join(", ")}.`,
               url: item.comments_url,
-              intentType: "pain",
-              intentScore: 88,
-              postedAt: (item.created_at || "").slice(0, 10),
+              postedAt: (item.created_at || ""),
             });
           }
         }
@@ -2044,8 +1906,19 @@ export async function handleRunRadarScan(
       }
     }
 
+    if (!successfulFetches) {
+      return jsonRes({ error: 'No radar source responded successfully. Please retry.', code: 'RADAR_UNAVAILABLE' }, 503);
+    }
+    const seen = new Set<string>();
+    const ranked = collected.flatMap(lead => {
+      const signal = qualifyRadarLead(lead, [...keywords, ...competitors, ...queries], excludeWords, cutoffSec);
+      if (!signal || seen.has(lead.externalId)) return [];
+      seen.add(lead.externalId);
+      return [{ ...lead, ...signal }];
+    }).sort((a, b) => b.intentScore - a.intentScore);
     let inserted = 0;
-    for (const lead of collected.slice(0, 18)) {
+    let topAlert: typeof ranked[number] | undefined;
+    for (const lead of ranked.slice(0, 18)) {
       const res = (await env.DB.prepare(
         `INSERT OR IGNORE INTO radar_leads (
            campaign_id, user_email, external_id, source, community, author, title, excerpt, url,
@@ -2064,10 +1937,13 @@ export async function handleRunRadarScan(
           lead.url,
           lead.intentType,
           lead.intentScore,
-          lead.postedAt
+          lead.postedAt.slice(0, 10)
         )
         .run()) as { meta?: { changes?: number } };
-      if (Number(res?.meta?.changes ?? 1) > 0) inserted += 1;
+      if (Number(res?.meta?.changes) > 0) {
+        inserted += 1;
+        if (!topAlert && lead.intentScore >= 92) topAlert = lead;
+      }
     }
 
     await env.DB.prepare(
@@ -2079,7 +1955,6 @@ export async function handleRunRadarScan(
       .run();
 
     // 仅向具备 canAutoScan 付费权限的用户触发 Slack/Discord 实时原帖 Webhook 推送（防止免费用户借 Webhook 绕过线索锁）
-    const topAlert = collected.find((c) => c.intentScore >= 92);
     if (entitlement.canAutoScan && monitor?.webhook_url && topAlert && parseSafePublicUrl(monitor.webhook_url)) {
       const msg = `🎯 LaunchPulse Buyer Radar (${campaign.product_name})\n[${topAlert.source} · Intent ${topAlert.intentScore}] ${topAlert.title}\n${topAlert.url}`;
       fetch(monitor.webhook_url, {
@@ -2089,7 +1964,7 @@ export async function handleRunRadarScan(
       }).catch(() => {});
     }
 
-    return jsonRes({ ok: true, scanned: collected.length, inserted, queries });
+    return jsonRes({ ok: true, scanned: collected.length, qualified: ranked.length, inserted, queries, failedScans: attemptedFetches - successfulFetches });
   } catch {
     return jsonRes({ error: "Radar scan failed." }, 500);
   }

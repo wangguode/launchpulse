@@ -19,6 +19,37 @@ export interface CronRadarLead {
   title: string;
   excerpt: string;
   url: string;
+  postedAt: string;
+  isComment?: boolean;
+}
+
+// 这是原帖复核优先级，不是成交概率。评论不能继承标题作者的购买意图。
+export function qualifyRadarLead(
+  lead: Pick<CronRadarLead, 'title' | 'excerpt' | 'postedAt' | 'isComment'>,
+  keywords: string[], excludeWords: string[], cutoffSec: number, now = Date.now()
+) {
+  const time = Date.parse(lead.postedAt);
+  if (!Number.isFinite(time) || time < cutoffSec * 1000 || time > now) return null;
+  const full = `${lead.title} ${lead.excerpt}`.toLowerCase();
+  const text = (lead.isComment ? lead.excerpt.toLowerCase() : full).replace(/’/g, "'");
+  if (isNoiseTitle(lead.title) || excludeWords.some(w => w.trim() && full.includes(w.trim().toLowerCase()))) return null;
+  if (/\b(?:we(?:'re| are) hiring|apply now|full[- ]time|internship|commission[- ]only|for hire|i (?:can|will) help|(?:we|i) (?:built|launched)|sign up now|try our|not looking for|not willing to pay)\b/.test(text)) return null;
+  if (/\b(?:hiring|job opening|unpaid|commission only|no budget|budget (?:is )?(?:zero|none|\$0\b)|not (?:interested|seeking|hiring)|(?:don't|do not|no longer) (?:need|want)|(?:won't|can't|cannot) pay|free only)\b/.test(text)) return null;
+  const normalize = (word: string) => word.replace(/^(customer|user|statement|agent|tool|channel)s$/, '$1');
+  const tokens = new Set(text.match(/[\p{L}\p{N}]+/gu)?.map(normalize));
+  const matched = keywords.find(keyword => {
+    const parts = keyword.toLowerCase().match(/[\p{L}\p{N}]+/gu);
+    return parts?.length && parts.every(word => tokens.has(normalize(word)));
+  });
+  if (!matched) return null;
+  const paid = /\b(?:(?:i am|i'm|we are|we're|i'd be|we'd be) willing to pay|looking to hire|(?:seeking|want|offer|fund) (?:a )?paid (?:pilot|contract|project))\b|\b(?:budget|bounty)\s*(?:is|of|:)?\s*[$€£₹]?\s*[1-9]\d*/.test(text);
+  const request = /\b(?:looking for (?:an? |the )?(?:tool|solution|service|software|platform|app|consultant|developer)|can anyone recommend|any recommendations for|(?:i|we) need (?:an?|help)|what (?:tool|software) do you use)\b/.test(text);
+  const replace = /(?:looking for|seeking|need|recommend|any |suggest|what |which |\?)/.test(text) && /\b(?:alternatives? to|switch(?:ing)? (?:away )?from|looking to replace)\b/.test(text);
+  const pain = /\b(?:struggling|stuck|can't|cannot|how (?:do|did|can) (?:i|we|you)(?! know)|too expensive|any advice|any tips|having trouble)\b/.test(text);
+  if (!paid && !request && !replace && !pain) return null;
+  const intentType = paid || request ? 'buying' as const : replace ? 'alternative' as const : 'pain' as const;
+  return { intentType, intentScore: paid ? 95 : request ? 80 : replace ? 70 : 45,
+    reason: paid ? 'payment-language' : request ? 'request' : replace ? 'replacement' : 'problem', matched };
 }
 
 export function rotatePaidMonitors<T extends { last_scanned_at?: string | null }>(
@@ -50,9 +81,8 @@ export function planMonitorFetches(
 }
 
 export function hnCronSearchUrl(keyword: string, cutoffSec: number): string {
-  return `https://hn.algolia.com/api/v1/search_by_date?query=${encodeURIComponent(
-    keyword
-  )}&tags=comment&numericFilters=created_at_i>${cutoffSec}&hitsPerPage=4`;
+  const params = new URLSearchParams({ query: keyword, tags: '(story,comment)', numericFilters: `created_at_i>${cutoffSec}`, hitsPerPage: '20' });
+  return `https://hn.algolia.com/api/v1/search_by_date?${params}`;
 }
 
 export function githubCronSearchUrl(keyword: string): string {
@@ -71,6 +101,7 @@ function cleanText(raw: string): string {
     .replace(/<[^>]+>/g, " ")
     .replace(/&quot;/g, '"')
     .replace(/&#x27;/g, "'")
+    .replace(/&#x2F;/gi, '/')
     .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
@@ -79,7 +110,7 @@ function cleanText(raw: string): string {
 }
 
 function isNoiseTitle(title: string): boolean {
-  return /^\[dead\]|^show hn:|who is hiring|who wants to be hired/i.test(title);
+  return /^\[dead\]|^show hn:|who is hiring|who wants to be hired|what are you working on/i.test(title);
 }
 
 export function parseHnCronHits(
@@ -89,6 +120,8 @@ export function parseHnCronHits(
     story_title?: string;
     title?: string;
     comment_text?: string;
+    story_text?: string;
+    created_at?: string;
   }>
 ): CronRadarLead[] {
   const leads: CronRadarLead[] = [];
@@ -102,7 +135,9 @@ export function parseHnCronHits(
       community: "HN Daily Radar",
       author: `@${hit.author || "hn_dev"}`,
       title: title.slice(0, 140),
-      excerpt: cleanText(hit.comment_text || title).slice(0, 150),
+      excerpt: cleanText(hit.comment_text ?? hit.story_text ?? (hit.story_title ? '' : title)).slice(0, 220),
+      postedAt: hit.created_at || '',
+      isComment: Boolean(hit.story_title || hit.comment_text),
       url: `https://news.ycombinator.com/item?id=${objectID}`,
     });
   }
@@ -116,6 +151,7 @@ export function parseGithubCronIssues(
     title?: string;
     body?: string;
     repository_url?: string;
+    created_at?: string;
     user?: { login?: string };
   }>
 ): CronRadarLead[] {
@@ -128,6 +164,7 @@ export function parseGithubCronIssues(
     const repo = (item.repository_url || "").split("/").slice(-2).join("/");
     leads.push({
       externalId: `gh-${id}`,
+      postedAt: item.created_at || '',
       source: "GitHub",
       community: repo || "GitHub Issues",
       author: `@${item.user?.login || "dev"}`,
@@ -144,6 +181,7 @@ export function parseDevtoCronArticles(
     id?: number;
     title?: string;
     description?: string;
+    published_at?: string;
     url?: string;
     user?: { username?: string };
   }>,
@@ -157,6 +195,7 @@ export function parseDevtoCronArticles(
     if (!id || !title || !url || isNoiseTitle(title)) continue;
     leads.push({
       externalId: `devto-${id}`,
+      postedAt: item.published_at || '',
       source: "DEV.to",
       community: `#${tag || "saas"}`,
       author: `@${item.user?.username || "builder"}`,
@@ -168,23 +207,41 @@ export function parseDevtoCronArticles(
   return leads;
 }
 
+export function parseRadarList(raw?: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(raw || '[]');
+    return Array.isArray(parsed) ? parsed.filter(item => typeof item === 'string').map(item => item.trim()).filter(Boolean) : [];
+  } catch {
+    return [];
+  }
+}
+
 export function collectMonitorKeywords(input: {
   keywordsJson?: string;
   competitorsJson?: string;
   slug?: string;
 }): string[] {
-  const parseList = (raw: string | undefined): string[] => {
-    try {
-      const parsed = JSON.parse(raw || "[]");
-      return Array.isArray(parsed) ? parsed.map((item) => String(item).trim()).filter(Boolean) : [];
-    } catch {
-      return [];
-    }
-  };
-  const keywords = [...parseList(input.keywordsJson), ...parseList(input.competitorsJson)].slice(0, 2);
+  const keywords = [...new Set([...parseRadarList(input.keywordsJson), ...parseRadarList(input.competitorsJson)])];
   if (keywords.length === 0 && input.slug) {
     const fallback = input.slug.split("-")[0]?.trim();
     if (fallback) keywords.push(fallback);
   }
   return keywords;
+}
+
+// 使用两条扫描路径共用的解析器；错误响应不能计为成功的空扫描。
+export async function fetchCronRadarLeads(source: CronRadarSource, keyword: string, cutoffSec: number) {
+  const url = source === 'hn' ? hnCronSearchUrl(keyword, cutoffSec)
+    : source === 'github' ? githubCronSearchUrl(keyword) : devtoCronArticlesUrl(keyword);
+  const res = await fetch(url, {
+    signal: AbortSignal.timeout(5000),
+    headers: source === 'github' ? { Accept: 'application/vnd.github+json', 'User-Agent': 'LaunchPulseRadarV4/1.0' } : {},
+  });
+  if (!res.ok) throw new Error(`Radar HTTP ${res.status}`);
+  const data = await res.json() as { hits?: unknown; items?: unknown } | null;
+  const rows = source === 'hn' ? data?.hits : source === 'github' ? data?.items : data;
+  if (!Array.isArray(rows)) throw new Error('Malformed radar response');
+  if (source === 'hn') return parseHnCronHits(rows);
+  if (source === 'github') return parseGithubCronIssues(rows);
+  return parseDevtoCronArticles(rows, keyword.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 24));
 }

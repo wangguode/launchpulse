@@ -22,14 +22,11 @@ import {
   CRON_RADAR_FETCH_BUDGET,
   CRON_RADAR_MAX_MONITORS,
   collectMonitorKeywords,
-  devtoCronArticlesUrl,
-  githubCronSearchUrl,
-  hnCronSearchUrl,
-  parseDevtoCronArticles,
-  parseGithubCronIssues,
-  parseHnCronHits,
+  fetchCronRadarLeads,
+  parseRadarList,
   parseMonitorSources,
   planMonitorFetches,
+  qualifyRadarLead,
   rotatePaidMonitors,
   type CronRadarLead,
 } from "./src/lib/radar-cron";
@@ -59,6 +56,7 @@ interface D1PreparedStatement {
 }
 
 interface D1Database {
+  batch: (statements: D1PreparedStatement[]) => Promise<Array<{ meta?: { changes?: number } }>>;
   prepare: (query: string) => D1PreparedStatement;
 }
 
@@ -361,7 +359,7 @@ async function handleLiveScan(request: Request): Promise<Response> {
       const hnRes = await fetch(
         `https://hn.algolia.com/api/v1/search_by_date?query=${encodeURIComponent(
           queryTerm
-        )}&tags=comment&numericFilters=created_at_i>${since45d}&hitsPerPage=25`
+        )}&tags=comment&numericFilters=created_at_i%3E${since45d}&hitsPerPage=25`
       );
       const intentRegex =
         /\b(looking for|recommend|alternative|monitor|alert|expir|outage|problem|issue|broken|tool|switch|replace|better than|pain|frustrat|help|manage|automat|renew)\b/i;
@@ -810,7 +808,7 @@ async function findRealBuyerThreadsForTitle(
       const r = await fetch(
         `https://hn.algolia.com/api/v1/search_by_date?query=${encodeURIComponent(
           q
-        )}&tags=story&numericFilters=created_at_i>${cutoffSec}&hitsPerPage=10`
+        )}&tags=story&numericFilters=created_at_i%3E${cutoffSec}&hitsPerPage=10`
       );
       if (!r.ok) return [];
       const j = (await r.json()) as {
@@ -870,7 +868,7 @@ async function harvestDailyShowHnLaunches(
   try {
     const cutoffSec = Math.floor(Date.now() / 1000) - 72 * 3600;
     const hnRes = await fetch(
-      `https://hn.algolia.com/api/v1/search_by_date?tags=show_hn&numericFilters=created_at_i>${cutoffSec}&hitsPerPage=20`
+      `https://hn.algolia.com/api/v1/search_by_date?tags=show_hn&numericFilters=created_at_i%3E${cutoffSec}&hitsPerPage=20`
     );
     if (!hnRes.ok) return { scanned: 0, withEmail: 0, items: [] };
     const hnJson = (await hnRes.json()) as {
@@ -2890,10 +2888,14 @@ async function runCronStep<T>(
       value && typeof value === "object" && !Array.isArray(value)
         ? (value as Record<string, unknown>)
         : { result: String(value) };
-    await recordCronRun(env, jobName, startedAt, "ok", summary);
+    const idle = jobName === 'buyer_radar' && !summary.fetchesUsed;
+    const failed = jobName === 'buyer_radar' && Number(summary.failedScans) > 0;
+    const status = failed ? 'error' : idle ? 'skipped' : 'ok';
+    const detail = failed ? `${summary.failedScans} of ${summary.fetchesUsed} radar requests failed` : '';
+    await recordCronRun(env, jobName, startedAt, status, summary, detail);
     return {
       value,
-      record: { job_name: jobName, status: "ok", summary_json: JSON.stringify(summary), error_message: "" },
+      record: { job_name: jobName, status, summary_json: JSON.stringify(summary), error_message: detail },
     };
   } catch (error) {
     const errorMessage = sanitizeCronError(error);
@@ -2908,10 +2910,11 @@ async function runCronStep<T>(
 async function persistCronRadarLead(
   env: Env,
   monitor: { campaign_id: number; user_email: string; slug: string },
-  lead: CronRadarLead
-): Promise<void> {
-  if (!env.DB) return;
-  await env.DB.prepare(
+  lead: CronRadarLead,
+  signal: NonNullable<ReturnType<typeof qualifyRadarLead>>
+): Promise<{ inserted: boolean; notify: boolean }> {
+  if (!env.DB) throw new Error("DB not bound");
+  const delivery = env.DB.prepare(
     `INSERT OR IGNORE INTO radar_deliveries (customer_email, slug, lead_id, source, community, title, excerpt, url, lead_status)
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'new')`
   )
@@ -2924,13 +2927,12 @@ async function persistCronRadarLead(
       lead.title.slice(0, 120),
       lead.excerpt,
       lead.url
-    )
-    .run();
-  await env.DB.prepare(
+    );
+  const entry = env.DB.prepare(
     `INSERT OR IGNORE INTO radar_leads (
        campaign_id, user_email, external_id, source, community, author, title, excerpt, url,
        intent_type, intent_score, status, posted_at
-     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'buying', 90, 'new', date('now'))`
+     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'new', ?12)`
   )
     .bind(
       monitor.campaign_id,
@@ -2941,35 +2943,14 @@ async function persistCronRadarLead(
       lead.author,
       lead.title,
       lead.excerpt,
-      lead.url
-    )
-    .run();
-}
-
-async function fetchCronRadarLeads(
-  source: "hn" | "github" | "devto",
-  keyword: string,
-  cutoffSec: number
-): Promise<CronRadarLead[]> {
-  if (source === "hn") {
-    const hnRes = await fetch(hnCronSearchUrl(keyword, cutoffSec));
-    if (!hnRes.ok) return [];
-    const hnData = (await hnRes.json()) as { hits?: Array<Record<string, unknown>> };
-    return parseHnCronHits((hnData.hits || []) as Parameters<typeof parseHnCronHits>[0]);
-  }
-  if (source === "github") {
-    const ghRes = await fetch(githubCronSearchUrl(keyword), {
-      headers: { Accept: "application/vnd.github+json", "User-Agent": "LaunchPulseRadarV4/1.0" },
-    });
-    if (!ghRes.ok) return [];
-    const ghData = (await ghRes.json()) as { items?: Array<Record<string, unknown>> };
-    return parseGithubCronIssues((ghData.items || []) as Parameters<typeof parseGithubCronIssues>[0]);
-  }
-  const tag = keyword.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 24) || "saas";
-  const devRes = await fetch(devtoCronArticlesUrl(keyword));
-  if (!devRes.ok) return [];
-  const items = (await devRes.json()) as Array<Record<string, unknown>>;
-  return parseDevtoCronArticles(items as Parameters<typeof parseDevtoCronArticles>[0], tag);
+      lead.url,
+      signal.intentType,
+      signal.intentScore,
+      lead.postedAt.slice(0, 10)
+    );
+  const [saved, delivered] = await env.DB.batch([entry, delivery]);
+  const inserted = Number(saved.meta?.changes) > 0;
+  return { inserted, notify: inserted && Number(delivered.meta?.changes) > 0 };
 }
 
 async function runScheduledBuyerRadar(env: Env): Promise<{
@@ -2978,13 +2959,14 @@ async function runScheduledBuyerRadar(env: Env): Promise<{
   leadsInserted: number;
   fetchesUsed: number;
   sourceHits: string;
+  failedScans: number;
 }> {
   if (!env.DB) {
-    return { monitorsAvailable: 0, monitorsScanned: 0, leadsInserted: 0, fetchesUsed: 0, sourceHits: "" };
+    return { monitorsAvailable: 0, monitorsScanned: 0, leadsInserted: 0, fetchesUsed: 0, failedScans: 0, sourceHits: "" };
   }
 
   const monitors = await env.DB.prepare(
-    `SELECT m.campaign_id, m.user_email, m.keywords_json, m.competitors_json, m.sources_json, m.last_scanned_at, c.slug
+    `SELECT m.campaign_id, m.user_email, m.keywords_json, m.competitors_json, m.exclude_words_json, m.sources_json, m.last_scanned_at, c.slug
      FROM radar_monitors m
      JOIN campaigns c ON c.id = m.campaign_id
      WHERE m.daily_digest_enabled = 1
@@ -2998,6 +2980,7 @@ async function runScheduledBuyerRadar(env: Env): Promise<{
     user_email: string;
     keywords_json: string;
     competitors_json: string;
+    exclude_words_json: string;
     sources_json: string;
     last_scanned_at?: string;
     slug: string;
@@ -3005,6 +2988,7 @@ async function runScheduledBuyerRadar(env: Env): Promise<{
 
   const available = monitors.results || [];
   const rotated = rotatePaidMonitors(available, CRON_RADAR_MAX_MONITORS);
+  let failedScans = 0;
   let fetchesUsed = 0;
   let leadsInserted = 0;
   let monitorsScanned = 0;
@@ -3020,7 +3004,10 @@ async function runScheduledBuyerRadar(env: Env): Promise<{
       slug: mon.slug,
     });
     if (keywords.length === 0) continue;
-    const keyword = keywords[0];
+    // 按 UTC 日期轮换，单次仍只用一个词，保留原有子请求上限。
+    const keyword = keywords[Math.floor(Date.now() / 86400000) % keywords.length];
+    const excludeWords = parseRadarList(mon.exclude_words_json);
+    let succeeded = false;
     const sources = planMonitorFetches(parseMonitorSources(mon.sources_json), remaining);
     const freshLines: string[] = [];
 
@@ -3029,16 +3016,21 @@ async function runScheduledBuyerRadar(env: Env): Promise<{
         fetchesUsed += 1;
         const leads = await fetchCronRadarLeads(source, keyword, cutoffSec);
         for (const lead of leads) {
-          await persistCronRadarLead(env, mon, lead);
-          leadsInserted += 1;
+          const signal = qualifyRadarLead(lead, [keyword], excludeWords, cutoffSec);
+          if (!signal) continue;
+          const saved = await persistCronRadarLead(env, mon, lead, signal);
+          if (saved.inserted) leadsInserted += 1;
+          if (!saved.notify) continue;
           sourceHits.add(lead.source);
           freshLines.push(`• [${lead.source} / ${keyword}] ${lead.title}\n  ${lead.url}`);
         }
+        succeeded = true;
       } catch {
-        // Keep scanning remaining sources for this monitor.
+        failedScans += 1;
       }
     }
 
+    if (!succeeded) continue;
     await env.DB.prepare(`UPDATE radar_monitors SET last_scanned_at = datetime('now') WHERE campaign_id = ?1`)
       .bind(mon.campaign_id)
       .run();
@@ -3047,7 +3039,7 @@ async function runScheduledBuyerRadar(env: Env): Promise<{
     if (freshLines.length > 0) {
       await sendResendEmail(env, {
         to: mon.user_email,
-        subject: `LaunchPulse Daily Radar: ${freshLines.length} fresh buyer threads for ${mon.slug}`,
+        subject: `LaunchPulse Daily Radar: ${freshLines.length} new discussions to review for ${mon.slug}`,
         text: [
           `Here are today's latest developer discussions matching your monitored keywords across Hacker News, GitHub, and DEV.to:`,
           "",
@@ -3064,6 +3056,7 @@ async function runScheduledBuyerRadar(env: Env): Promise<{
     monitorsScanned,
     leadsInserted,
     fetchesUsed,
+    failedScans,
     sourceHits: Array.from(sourceHits).join(",") || "none",
   };
 }
@@ -4156,6 +4149,7 @@ export default {
       monitorsScanned: 0,
       leadsInserted: 0,
       fetchesUsed: 0,
+      failedScans: 0,
       sourceHits: "",
     };
     const radarStep = await runCronStep(env, "buyer_radar", radarFallback, () => runScheduledBuyerRadar(env));
