@@ -147,6 +147,56 @@ async function logAdminAudit(env: Env, request: Request, action: string, targetS
   }
 }
 
+// Creem 结账创建防护：仅允许自有站点 Origin/Referer 发起，按 IP 收紧限流，并在服务端记录每次成功创建的结账会话。
+const CHECKOUT_RATE_PER_MINUTE = 6;
+const LP_CHECKOUT_ORIGINS = ["https://pulse.statementflow.win"];
+const D_CHECKOUT_ORIGINS = ["https://relief.statementflow.win", "https://pulse.statementflow.win"];
+
+function checkoutRequestOriginAllowed(request: Request, allowed: string[]): boolean {
+  const origin = (request.headers.get("Origin") || "").trim();
+  if (origin) return allowed.includes(origin);
+  const referer = (request.headers.get("Referer") || "").trim();
+  if (!referer) return false;
+  try {
+    return allowed.includes(new URL(referer).origin);
+  } catch {
+    return false;
+  }
+}
+
+function classifyCheckoutUa(ua: string): string {
+  const u = ua.toLowerCase();
+  if (!u) return "unknown";
+  if (u.includes("googlebot") || u.includes("google-inspectiontool") || u.includes("googleother")) return "googlebot";
+  if (u.includes("bingbot") || u.includes("bingpreview")) return "bingbot";
+  if (/(bot|crawl|spider|slurp|curl|wget|python-requests|python-urllib|httpclient|headless|axios|node-fetch|go-http)/.test(u)) return "bot";
+  return "browser";
+}
+
+async function logCheckoutSessionCreated(
+  env: Env,
+  request: Request,
+  site: string,
+  plan: string,
+  hasEmail: boolean,
+  extra: Record<string, unknown> = {}
+): Promise<void> {
+  const country = (request.headers.get("cf-ipcountry") || "XX").slice(0, 8);
+  const uaClass = classifyCheckoutUa(request.headers.get("User-Agent") || "");
+  const meta = JSON.stringify({ site, plan, ua_class: uaClass, has_email: hasEmail, ...extra }).slice(0, 480);
+  console.log(JSON.stringify({ event: "checkout_session_created", site, plan, country, ua_class: uaClass, has_email: hasEmail }));
+  if (!env.DB) return;
+  try {
+    await env.DB.prepare(
+      "INSERT INTO sf_funnel_events (event, country, meta_json) VALUES ('checkout_session_created', ?1, ?2)"
+    )
+      .bind(country, meta)
+      .run();
+  } catch {
+    // 日志失败不影响结账
+  }
+}
+
 function jsonResponse(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), {
     status,
@@ -617,6 +667,7 @@ async function handleCheckout(request: Request, env: Env): Promise<Response> {
       if (creemRes.ok) {
         const data = (await creemRes.json()) as { checkout_url?: string };
         if (data.checkout_url) {
+          await logCheckoutSessionCreated(env, request, "launchpulse", plan, Boolean(resolvedEmail));
           return jsonResponse({
             mode: "live_redirect",
             checkoutUrl: data.checkout_url,
@@ -2970,9 +3021,12 @@ async function runScheduledBuyerRadar(env: Env): Promise<{
      FROM radar_monitors m
      JOIN campaigns c ON c.id = m.campaign_id
      WHERE m.daily_digest_enabled = 1
-       AND EXISTS (
-         SELECT 1 FROM customers_orders o
-         WHERE o.customer_email = m.user_email AND o.status = 'active' AND o.plan IN ('radar', 'dfy')
+       AND (
+         LOWER(m.user_email) = 'founder@statementflow.win'
+         OR EXISTS (
+           SELECT 1 FROM customers_orders o
+           WHERE o.customer_email = m.user_email AND o.status = 'active' AND o.plan IN ('radar', 'dfy')
+         )
        )
      ORDER BY COALESCE(m.last_scanned_at, '') ASC`
   ).all<{
@@ -3580,11 +3634,18 @@ export default {
       }
     }
     if (url.pathname === "/api/checkout" && request.method === "POST") {
-      if (!checkRateLimit(request, 15)) return jsonResponse({ error: "Too many checkout attempts." }, 429);
+      if (!checkoutRequestOriginAllowed(request, LP_CHECKOUT_ORIGINS)) {
+        return jsonResponse({ error: "Checkout requests must come from pulse.statementflow.win." }, 403);
+      }
+      if (!checkRateLimit(request, CHECKOUT_RATE_PER_MINUTE)) return jsonResponse({ error: "Too many checkout attempts." }, 429);
       return handleCheckout(request, env);
     }
     if (url.pathname === "/api/d/checkout" && request.method === "POST") {
-      if (!checkRateLimit(request, 20)) return jsonResponse({ ok: false, error: "Too many checkout attempts." }, 429);
+      // relief 通过服务端转发调用本接口，并带上 Origin: https://relief.statementflow.win
+      if (!checkoutRequestOriginAllowed(request, D_CHECKOUT_ORIGINS)) {
+        return jsonResponse({ ok: false, error: "Checkout requests must come from relief.statementflow.win." }, 403);
+      }
+      if (!checkRateLimit(request, CHECKOUT_RATE_PER_MINUTE)) return jsonResponse({ ok: false, error: "Too many checkout attempts." }, 429);
       const creemApiKey = env.CREEM_API_KEY?.trim();
       if (!creemApiKey || !env.DB) {
         return jsonResponse({ ok: false, error: "Creem checkout unavailable." }, 503);
@@ -3659,6 +3720,7 @@ export default {
         });
         const creemJson = (await creemRes.json().catch(() => ({}))) as { checkout_url?: string };
         if (creemRes.ok && creemJson.checkout_url) {
+          await logCheckoutSessionCreated(env, request, "relief", "diy_kit", Boolean(email && email.includes("@")), { stateCode });
           return jsonResponse({
             ok: true,
             mode: "live_redirect",
