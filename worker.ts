@@ -164,6 +164,143 @@ function checkoutRequestOriginAllowed(request: Request, allowed: string[]): bool
   }
 }
 
+// /api/lead-intent abuse protection (2026-12-27 probe incident), consistent with the HardCall lead-capture hardening:
+// own-site Origin/Referer only (LP_CHECKOUT_ORIGINS), strict JSON object body, real email format, reserved/placeholder
+// email domains, and durable D1-backed limits. The browser calls this endpoint fire-and-forget next to /api/checkout,
+// so a rejection here never blocks checkout.
+async function readLeadJsonObject(
+  request: Request
+): Promise<{ ok: true; body: Record<string, unknown> } | { ok: false }> {
+  let raw = "";
+  try {
+    raw = await request.text();
+  } catch {
+    return { ok: false };
+  }
+  if (raw.length > 20000) return { ok: false };
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { ok: false };
+    return { ok: true, body: parsed as Record<string, unknown> };
+  } catch {
+    return { ok: false };
+  }
+}
+
+function leadEmailFormatValid(email: string): boolean {
+  if (email.length > 120) return false;
+  return /^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(
+    email
+  );
+}
+
+function leadEmailDomainBlocked(email: string): boolean {
+  const at = email.lastIndexOf("@");
+  if (at < 1) return true;
+  const domain = email.slice(at + 1).toLowerCase().replace(/\.+$/, "");
+  if (!/^[a-z0-9.-]+$/.test(domain) || !domain.includes(".")) return true;
+  if (domain === "localhost" || domain.endsWith(".localhost")) return true;
+  const tld = domain.split(".").pop() || "";
+  if (["invalid", "test", "localhost", "example", "local"].includes(tld)) return true;
+  for (const reserved of ["example.com", "example.org", "example.net"]) {
+    if (domain === reserved || domain.endsWith("." + reserved)) return true;
+  }
+  return false;
+}
+
+interface LeadGuardDb {
+  prepare: (sql: string) => {
+    bind: (...args: unknown[]) => {
+      run: () => Promise<unknown>;
+      first: <T = Record<string, unknown>>() => Promise<T | null>;
+    };
+    run: () => Promise<unknown>;
+  };
+}
+
+async function leadGuardCount(db: LeadGuardDb, sql: string, binds: unknown[]): Promise<number> {
+  const row = await db.prepare(sql).bind(...binds).first<{ cnt: number }>();
+  return Number(row?.cnt || 0);
+}
+
+async function ensureLeadGuardTable(db: LeadGuardDb): Promise<void> {
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS lead_guard_log (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          site TEXT NOT NULL,
+          ip TEXT NOT NULL,
+          email TEXT NOT NULL,
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )`
+    )
+    .run();
+}
+
+// Durable limits on accepted submissions: 3 per IP / 10 min, 8 per IP / day, 1 per email / day, 20 per site / hour globally.
+async function checkDurableLeadLimits(
+  db: LeadGuardDb | undefined,
+  site: string,
+  ip: string,
+  email: string
+): Promise<"ok" | "limited" | "unavailable"> {
+  if (!db) return "unavailable";
+  try {
+    await ensureLeadGuardTable(db);
+    const ipRecent = await leadGuardCount(
+      db,
+      `SELECT COUNT(*) AS cnt FROM lead_guard_log WHERE site = ?1 AND ip = ?2 AND created_at >= datetime('now', '-10 minutes')`,
+      [site, ip]
+    );
+    if (ipRecent >= 3) return "limited";
+    const ipDay = await leadGuardCount(
+      db,
+      `SELECT COUNT(*) AS cnt FROM lead_guard_log WHERE site = ?1 AND ip = ?2 AND created_at >= datetime('now', '-1 day')`,
+      [site, ip]
+    );
+    if (ipDay >= 8) return "limited";
+    const dup = await leadGuardCount(
+      db,
+      `SELECT COUNT(*) AS cnt FROM lead_guard_log WHERE site = ?1 AND email = ?2 AND created_at >= datetime('now', '-1 day')`,
+      [site, email]
+    );
+    if (dup >= 1) return "limited";
+    const globalHour = await leadGuardCount(
+      db,
+      `SELECT COUNT(*) AS cnt FROM lead_guard_log WHERE site = ?1 AND created_at >= datetime('now', '-1 hour')`,
+      [site]
+    );
+    if (globalHour >= 20) return "limited";
+    await db.prepare(`INSERT INTO lead_guard_log (site, ip, email) VALUES (?1, ?2, ?3)`).bind(site, ip, email).run();
+    return "ok";
+  } catch {
+    return "unavailable";
+  }
+}
+
+// LaunchPulse owner notifications are sent straight through Resend (not via email_outbox), so each sent DFY
+// notification is recorded in lead_guard_log under its own site key and capped at 5 per hour.
+const LP_DFY_NOTIFY_KEY = "launchpulse_dfy_owner_notify";
+async function ownerLeadNotificationAllowed(db: LeadGuardDb | undefined, maxPerHour = 5): Promise<boolean> {
+  if (!db) return false;
+  try {
+    await ensureLeadGuardTable(db);
+    const n = await leadGuardCount(
+      db,
+      `SELECT COUNT(*) AS cnt FROM lead_guard_log WHERE site = ?1 AND created_at >= datetime('now', '-1 hour')`,
+      [LP_DFY_NOTIFY_KEY]
+    );
+    if (n >= maxPerHour) return false;
+    await db
+      .prepare(`INSERT INTO lead_guard_log (site, ip, email) VALUES (?1, '', '')`)
+      .bind(LP_DFY_NOTIFY_KEY)
+      .run();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function classifyCheckoutUa(ua: string): string {
   const u = ua.toLowerCase();
   if (!u) return "unknown";
@@ -3638,19 +3775,28 @@ export default {
       return handleTrack(request, env);
     }
     if (url.pathname === "/api/lead-intent" && request.method === "POST") {
+      if (!checkoutRequestOriginAllowed(request, LP_CHECKOUT_ORIGINS)) {
+        return jsonResponse({ ok: false, error: "Lead requests must come from pulse.statementflow.win." }, 403);
+      }
       if (!checkRateLimit(request, 15)) return jsonResponse({ ok: true, throttled: true }, 429);
+      const parsedLead = await readLeadJsonObject(request);
+      if (!parsedLead.ok) return jsonResponse({ ok: false, error: "Invalid JSON body" }, 400);
       try {
-        const body = (await request.json()) as {
-          email?: string;
-          targetUrl?: string;
-          plan?: string;
+        const body = parsedLead.body as {
+          email?: unknown;
+          targetUrl?: unknown;
+          plan?: unknown;
         };
-        const email = (body.email || "").trim().toLowerCase().slice(0, 120);
-        const targetUrl = (body.targetUrl || "").trim().slice(0, 240);
-        const plan = ["blitz", "radar", "dfy"].includes(body.plan || "") ? body.plan! : "blitz";
-        if (!email || !email.includes("@")) {
+        const email = (typeof body.email === "string" ? body.email : "").trim().toLowerCase();
+        const targetUrl = (typeof body.targetUrl === "string" ? body.targetUrl : "").trim().slice(0, 240);
+        const plan = typeof body.plan === "string" && ["blitz", "radar", "dfy"].includes(body.plan) ? body.plan : "blitz";
+        if (!email || !leadEmailFormatValid(email) || leadEmailDomainBlocked(email)) {
           return jsonResponse({ ok: false, error: "Invalid email" }, 400);
         }
+        const leadIp = (request.headers.get("cf-connecting-ip") || "0.0.0.0").slice(0, 64);
+        const guard = await checkDurableLeadLimits(env.DB as LeadGuardDb | undefined, "launchpulse", leadIp, email);
+        if (guard === "limited") return jsonResponse({ ok: false, error: "Too many submissions." }, 429);
+        if (guard === "unavailable") return jsonResponse({ ok: false, error: "Could not record intent right now." }, 503);
         const country = ((request as Request & { cf?: { country?: string } }).cf?.country || "XX").slice(0, 8);
         if (env.DB) {
           await ensureEmailOutboxTable(env);
@@ -3660,7 +3806,7 @@ export default {
             .bind(email, targetUrl, plan, country)
             .run();
         }
-        if (plan === "dfy") {
+        if (plan === "dfy" && (await ownerLeadNotificationAllowed(env.DB as LeadGuardDb | undefined))) {
           await sendResendEmail(env, {
             to: "hello@statementflow.win",
             subject: `🔥 [LaunchPulse $299 DFY Intent] ${email} (${targetUrl || "no-url"})`,
