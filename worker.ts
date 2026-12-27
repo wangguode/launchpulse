@@ -197,6 +197,26 @@ async function logCheckoutSessionCreated(
   }
 }
 
+// 结账请求体严格校验：空请求体按 {} 处理（兼容不带 body 的调用）；非空但不是合法 JSON 或不是 JSON 对象时拒绝，避免误建 Creem 会话。
+async function readCheckoutJsonObject(
+  request: Request
+): Promise<{ ok: true; body: Record<string, unknown>; empty: boolean } | { ok: false }> {
+  let raw = "";
+  try {
+    raw = await request.text();
+  } catch {
+    return { ok: false };
+  }
+  if (raw.length === 0) return { ok: true, body: {}, empty: true };
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { ok: false };
+    return { ok: true, body: parsed as Record<string, unknown>, empty: false };
+  } catch {
+    return { ok: false };
+  }
+}
+
 function jsonResponse(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), {
     status,
@@ -588,7 +608,11 @@ async function verifyCreemSignature(
 
 async function handleCheckout(request: Request, env: Env): Promise<Response> {
   try {
-    const body = (await request.json()) as {
+    const parsedCheckout = await readCheckoutJsonObject(request);
+    if (!parsedCheckout.ok || parsedCheckout.empty) {
+      return jsonResponse({ error: "Invalid checkout request" }, 400);
+    }
+    const body = parsedCheckout.body as {
       plan?: string;
       slug?: string;
       targetUrl?: string;
@@ -2942,7 +2966,8 @@ async function runCronStep<T>(
     const idle = jobName === 'buyer_radar' && !summary.fetchesUsed;
     const failed = jobName === 'buyer_radar' && Number(summary.failedScans) > 0;
     const status = failed ? 'error' : idle ? 'skipped' : 'ok';
-    const detail = failed ? `${summary.failedScans} of ${summary.fetchesUsed} radar requests failed` : '';
+    const radarErrors = failed && typeof summary.sourceErrors === 'string' && summary.sourceErrors ? ': ' + summary.sourceErrors : '';
+    const detail = failed ? `${summary.failedScans} of ${summary.fetchesUsed} radar requests failed${radarErrors}` : '';
     await recordCronRun(env, jobName, startedAt, status, summary, detail);
     return {
       value,
@@ -3011,9 +3036,11 @@ async function runScheduledBuyerRadar(env: Env): Promise<{
   fetchesUsed: number;
   sourceHits: string;
   failedScans: number;
+  sourceOk: string;
+  sourceErrors: string;
 }> {
   if (!env.DB) {
-    return { monitorsAvailable: 0, monitorsScanned: 0, leadsInserted: 0, fetchesUsed: 0, failedScans: 0, sourceHits: "" };
+    return { monitorsAvailable: 0, monitorsScanned: 0, leadsInserted: 0, fetchesUsed: 0, failedScans: 0, sourceHits: "", sourceOk: "none", sourceErrors: "" };
   }
 
   const monitors = await env.DB.prepare(
@@ -3047,6 +3074,9 @@ async function runScheduledBuyerRadar(env: Env): Promise<{
   let leadsInserted = 0;
   let monitorsScanned = 0;
   const sourceHits = new Set<string>();
+  // 逐源失败原因（来源|关键词|HTTP 状态或异常），写入 cron_runs 便于定位 Worker 内失败。
+  const sourceErrors: string[] = [];
+  const sourceOk: Record<string, number> = {};
   const cutoffSec = Math.floor(Date.now() / 1000) - 48 * 3600;
 
   for (const mon of rotated) {
@@ -3078,9 +3108,16 @@ async function runScheduledBuyerRadar(env: Env): Promise<{
           sourceHits.add(lead.source);
           freshLines.push(`• [${lead.source} / ${keyword}] ${lead.title}\n  ${lead.url}`);
         }
+        sourceOk[source] = (sourceOk[source] || 0) + 1;
         succeeded = true;
-      } catch {
+      } catch (error) {
         failedScans += 1;
+        const reason = error instanceof Error
+          ? (error.name && error.name !== 'Error' ? error.name + ': ' : '') + error.message
+          : String(error || 'unknown error');
+        sourceErrors.push(
+          ('c' + mon.campaign_id + ' ' + source + ' "' + keyword.slice(0, 40) + '": ' + reason).replace(/\s+/g, ' ').trim().slice(0, 140)
+        );
       }
     }
 
@@ -3112,6 +3149,8 @@ async function runScheduledBuyerRadar(env: Env): Promise<{
     fetchesUsed,
     failedScans,
     sourceHits: Array.from(sourceHits).join(",") || "none",
+    sourceOk: Object.entries(sourceOk).map(([k, v]) => k + ':' + v).join(',') || 'none',
+    sourceErrors: sourceErrors.slice(0, 12).join(' ; ').slice(0, 900),
   };
 }
 
@@ -3646,12 +3685,14 @@ export default {
         return jsonResponse({ ok: false, error: "Checkout requests must come from relief.statementflow.win." }, 403);
       }
       if (!checkRateLimit(request, CHECKOUT_RATE_PER_MINUTE)) return jsonResponse({ ok: false, error: "Too many checkout attempts." }, 429);
+      const parsedBody = await readCheckoutJsonObject(request);
+      if (!parsedBody.ok) return jsonResponse({ ok: false, error: "Invalid JSON body" }, 400);
       const creemApiKey = env.CREEM_API_KEY?.trim();
       if (!creemApiKey || !env.DB) {
         return jsonResponse({ ok: false, error: "Creem checkout unavailable." }, 503);
       }
       try {
-        const body = (await request.json().catch(() => ({}))) as { email?: string; stateCode?: string };
+        const body = parsedBody.body as { email?: string; stateCode?: string };
         const email = String(body.email || "").trim().toLowerCase().slice(0, 120);
         const stateCode = String(body.stateCode || "CA").trim().toUpperCase().slice(0, 2);
         await ensureEmailOutboxTable(env);
@@ -4213,6 +4254,8 @@ export default {
       fetchesUsed: 0,
       failedScans: 0,
       sourceHits: "",
+      sourceOk: "none",
+      sourceErrors: "",
     };
     const radarStep = await runCronStep(env, "buyer_radar", radarFallback, () => runScheduledBuyerRadar(env));
     cronRecords.push(radarStep.record);

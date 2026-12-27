@@ -235,7 +235,10 @@ export async function fetchCronRadarLeads(source: CronRadarSource, keyword: stri
     : source === 'github' ? githubCronSearchUrl(keyword) : devtoCronArticlesUrl(keyword);
   const res = await fetch(url, {
     signal: AbortSignal.timeout(5000),
-    headers: source === 'github' ? { Accept: 'application/vnd.github+json', 'User-Agent': 'LaunchPulseRadarV4/1.0' } : {},
+    // DEV.to 对 Cloudflare Worker 发出的无 User-Agent 请求直接返回 403（2026-12-27 边缘复测确认），所有来源统一带 UA。
+    headers: source === 'github'
+      ? { Accept: 'application/vnd.github+json', 'User-Agent': 'LaunchPulseRadarV4/1.0' }
+      : { Accept: 'application/json', 'User-Agent': 'LaunchPulseRadarV4/1.0 (+https://pulse.statementflow.win)' },
   });
   if (!res.ok) throw new Error(`Radar HTTP ${res.status}`);
   const data = await res.json() as { hits?: unknown; items?: unknown } | null;
