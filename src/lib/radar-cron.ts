@@ -230,11 +230,35 @@ export function collectMonitorKeywords(input: {
 }
 
 // 使用两条扫描路径共用的解析器；错误响应不能计为成功的空扫描。
+// 2026-12-27 21:01（北京时间）两个 HN 请求在 5 秒超时后失败。只对超时/网络错误重试一次，HTTP 错误不重试；
+// 单次请求最多 2 次尝试，首次 5 秒、重试 8 秒，最坏每个来源多约 8 秒，仍在定时任务时限内。
+export const RADAR_FETCH_TIMEOUT_MS = 5000;
+export const RADAR_FETCH_RETRY_TIMEOUT_MS = 8000;
+
+function isRadarTimeoutOrNetworkError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  if (error.name === 'TimeoutError' || error.name === 'AbortError') return true;
+  // Workers fetch 的网络失败通常是 TypeError（如 "Network connection lost"）。
+  return error.name === 'TypeError';
+}
+
+export async function fetchRadarWithTimeoutRetry(
+  url: string,
+  init: { headers: Record<string, string> },
+  timeouts: [number, number] = [RADAR_FETCH_TIMEOUT_MS, RADAR_FETCH_RETRY_TIMEOUT_MS]
+): Promise<Response> {
+  try {
+    return await fetch(url, { ...init, signal: AbortSignal.timeout(timeouts[0]) });
+  } catch (error) {
+    if (!isRadarTimeoutOrNetworkError(error)) throw error;
+    return await fetch(url, { ...init, signal: AbortSignal.timeout(timeouts[1]) });
+  }
+}
+
 export async function fetchCronRadarLeads(source: CronRadarSource, keyword: string, cutoffSec: number) {
   const url = source === 'hn' ? hnCronSearchUrl(keyword, cutoffSec)
     : source === 'github' ? githubCronSearchUrl(keyword) : devtoCronArticlesUrl(keyword);
-  const res = await fetch(url, {
-    signal: AbortSignal.timeout(5000),
+  const res = await fetchRadarWithTimeoutRetry(url, {
     // DEV.to 对 Cloudflare Worker 发出的无 User-Agent 请求直接返回 403（2026-12-27 边缘复测确认），所有来源统一带 UA。
     headers: source === 'github'
       ? { Accept: 'application/vnd.github+json', 'User-Agent': 'LaunchPulseRadarV4/1.0' }
